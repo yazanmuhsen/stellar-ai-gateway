@@ -3,73 +3,61 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AI gateway, paid from your Stellar wallet</title>
+    <title>PerAnswer: ask first, pay after</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <header>
-      <h1>AI gateway</h1>
-      <!-- data-method: shown only with that PAYMENT_METHOD. -->
-      <p data-method="allowance">Several AI models at one address. Each answer is paid from your own Stellar wallet, after it arrives.</p>
-      <p data-method="smart_account" hidden>Several AI models at one address. Each answer is paid from your own smart account on Stellar, after it arrives.</p>
-      <p class="tag">Stellar testnet only. Nothing here has real value.</p>
+    <header class="top">
+      <p class="name">PerAnswer</p>
+      <p class="network">Stellar testnet<span class="wide-only">, nothing here has real value</span></p>
+      <div id="signed-in" class="who" hidden>
+        <span class="wide-only">Signed in as</span>
+        <code id="address"></code>
+        <button id="copy-address" class="link">Copy<span class="unseen"> address</span></button>
+        <button id="sign-out" class="link">Sign out</button>
+      </div>
     </header>
 
-    <main>
-      <p id="notice" class="notice" role="status" hidden></p>
+    <div class="intro">
+      <h1>Ask first. Pay after. Stellar enforces your limit.</h1>
+      <nav aria-label="Steps">
+        <ol id="rail" class="rail">
+          <li data-step="connect"><a href="#connect">Connect</a></li>
+          <li data-step="limit"><a href="#limit">Set your limit</a></li>
+          <li data-step="ask"><a href="#ask-step">Ask</a></li>
+          <li data-step="paid"><a href="#receipts">See what you paid</a></li>
+          <li data-step="cancel"><a href="#cancel-step">Cancel anytime</a></li>
+        </ol>
+      </nav>
+    </div>
 
-      <section id="connect" hidden>
-        <h2>Sign in with your wallet</h2>
-        <p>You sign one message. There is no password, and your key never leaves your wallet.</p>
-        <div class="buttons">
-          <button id="connect-varial">Connect Varial</button>
-          <button id="connect-throwaway" class="secondary" hidden>Use a throwaway test wallet</button>
-        </div>
-      </section>
+    <main class="desk">
+      <div class="work">
+        <div id="notice-place"><div id="notice" class="notice" role="status" hidden></div></div>
 
-      <section id="gateway-gone" hidden>
-        <h2>Remove the gateway's access</h2>
-        <p>The gateway is not running. You do not need it for this: your passkey tells Stellar directly.</p>
-        <form id="remove-access" autocomplete="off">
-          <label class="wide">Smart account <select id="saved-accounts"></select></label>
-          <button>Remove access</button>
-        </form>
-      </section>
-
-      <div id="signed-in" hidden>
-        <section class="account">
-          <label id="pay-in-label" hidden>Pay in <select id="pay-in"></select></label>
-          <dl>
-            <div>
-              <dt>
-                <span data-method="allowance">Wallet balance</span>
-                <span data-method="smart_account" hidden>Smart account balance</span>
-              </dt>
-              <dd><output id="balance">…</output> <span class="asset"></span></dd>
-            </div>
-            <div>
-              <dt>
-                <span data-method="allowance">Cap remaining</span>
-                <span data-method="smart_account" hidden>Daily budget remaining</span>
-              </dt>
-              <dd><output id="cap">…</output> <span class="asset"></span></dd>
-            </div>
-          </dl>
-          <p id="waiting" role="status" hidden></p>
-          <p id="asset-note" hidden></p>
-          <p id="refresh-problem" class="problem" role="status" hidden></p>
-          <p class="wallet-line">
-            <span data-method="smart_account" hidden>Signed in as</span>
-            <code id="address"></code>
-            <button id="get-funds" class="link" hidden>Get 5 test dollars</button>
-            <button id="add-trustline" class="link" hidden>Add a trustline for <span class="asset"></span></button>
-            <button id="sign-out" class="link">Sign out</button>
-          </p>
+        <section id="connect" class="step" hidden>
+          <h2>Connect</h2>
+          <p>Signing in is one signed message. It moves no money, and your key never leaves your wallet.</p>
+          <div class="buttons">
+            <button id="connect-throwaway" hidden>Use a throwaway test wallet</button>
+            <button id="connect-varial" class="secondary">Connect wallet</button>
+          </div>
+          <p id="throwaway-note" class="small" hidden>The test wallet is made in this browser and filled with free test dollars. It takes about 15 seconds. "Connect wallet" uses the Varial extension.</p>
         </section>
 
-        <section class="step" data-method="smart_account" hidden>
-          <h2>Smart account</h2>
+        <section id="gateway-gone" class="step" hidden>
+          <h2>Remove the gateway's access</h2>
+          <p>The gateway is not running. You do not need it for this: your passkey tells Stellar directly.</p>
+          <form id="remove-access" autocomplete="off">
+            <label class="wide">Smart account <select id="saved-accounts"></select></label>
+            <button>Remove access</button>
+          </form>
+        </section>
+
+        <!-- data-method: shown only with that PAYMENT_METHOD. -->
+        <section id="account-step" class="step" data-method="smart_account" hidden>
+          <h2>Your smart account</h2>
           <p id="linked-elsewhere" hidden>
             The gateway uses another smart account of your wallet, which this browser does not have:
             <code id="linked-account"></code>. Only the browser that made it can change its budget
@@ -82,7 +70,7 @@
           <div id="has-account" hidden>
             <p>The smart account of this browser: <code id="account-address"></code></p>
             <p>Add money to it. <span id="before-budget">The gateway can take only what you allow in the next step.</span></p>
-            <button id="add-test-money" hidden>Add 5 test dollars</button>
+            <button id="add-test-money" class="secondary" hidden>Add 5 test dollars</button>
             <form id="add-money" autocomplete="off" hidden>
               <label>Amount <input id="add-amount" inputmode="decimal" value="1.00" required /></label>
               <button>Move from my wallet</button>
@@ -90,61 +78,120 @@
           </div>
         </section>
 
-        <section class="step">
-          <h2>
-            <span data-method="allowance">Permission</span>
-            <span data-method="smart_account" hidden>Daily budget</span>
-          </h2>
-          <p data-method="allowance">The most the gateway may take in total. Stellar enforces it, and you can cancel at any time. <span id="per-asset" hidden>Each asset has its own permission.</span></p>
-          <p data-method="smart_account" hidden>The most the gateway may take from your smart account in any 24 hours. Stellar enforces it, and you can remove access at any time.</p>
-          <p id="other-budget" class="problem" role="status" hidden>
-            The gateway's key has a budget on this account that "Daily budget remaining" does not
-            include. To close it, allow a budget again, or remove access.
+        <section id="limit" class="step">
+          <h2 id="limit-name">Set your limit</h2>
+          <p class="later">Choose the most we can take, and until when.</p>
+          <p id="limit-set" class="set" hidden>
+            <span id="limit-summary"></span>
+            <button id="change-limit" type="button" class="link" aria-expanded="false" aria-controls="limit-form">Change limit</button>
           </p>
-          <form id="grant" autocomplete="off">
-            <label><span>Amount in <span class="asset"></span></span> <input id="grant-amount" inputmode="decimal" value="0.10" required /></label>
-            <label>Days <input id="grant-days" type="number" min="1" max="30" value="7" required /></label>
-            <button>Allow</button>
-            <button id="cancel" type="button" class="secondary">
-              <span data-method="allowance">Cancel permission</span>
-              <span data-method="smart_account" hidden>Remove access</span>
-            </button>
-          </form>
-        </section>
-
-        <section class="step">
-          <h2>Ask</h2>
-          <form id="ask" autocomplete="off">
-            <label>Model <select id="model"></select></label>
-            <label class="wide">Question <textarea id="question" rows="3" required>What can I pay for with this?</textarea></label>
-            <button>Send</button>
-          </form>
-          <p id="answer" class="answer" hidden></p>
-        </section>
-
-        <section>
-          <h2>Use it from your code</h2>
-          <p>Text questions work through OpenAI's library: change the address and the key. Streaming, images, tools and extra options such as temperature are refused.</p>
-          <pre><code id="snippet"></code></pre>
-          <button id="copy-token" class="secondary">Copy gateway token</button>
-        </section>
-
-        <section>
-          <h2>Usage</h2>
-          <div class="table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Time</th><th>Model</th><th>Tokens in / out</th><th>AI cost</th>
-                  <th>Network fee</th><th>Total</th><th>Payment</th>
-                </tr>
-              </thead>
-              <tbody id="records"></tbody>
-            </table>
+          <div id="limit-form" class="body">
+            <p id="other-budget" class="problem" role="status" hidden>
+              The gateway's key has a budget on this account that "left today" does not include. To
+              close it, allow a budget again, or remove access.
+            </p>
+            <form id="grant" autocomplete="off">
+              <label id="pay-in-label" hidden>Pay in <select id="pay-in"></select></label>
+              <label><span data-method="allowance">Most in total</span><span data-method="smart_account" hidden>Most in 24 hours</span>
+                <span class="amount"><input id="grant-amount" inputmode="decimal" value="0.10" required /><span class="asset"></span></span>
+              </label>
+              <label>Ends after
+                <span class="amount"><input id="grant-days" type="number" min="1" max="30" value="7" required /><span>days</span></span>
+              </label>
+              <button>Set limit</button>
+            </form>
+            <p id="asset-note" class="small" hidden></p>
+            <dl class="can">
+              <div>
+                <dt>We can</dt>
+                <dd data-method="allowance">Take what each answer cost plus the network fee, after it arrives, until your limit is used up.</dd>
+                <dd data-method="smart_account" hidden>Take what each answer cost plus the network fee, after it arrives, up to your budget in any 24 hours.</dd>
+              </div>
+              <div>
+                <dt>We can't</dt>
+                <dd>Take more than your limit, take anything after it ends, or stop you from cancelling. Stellar refuses it.</dd>
+              </div>
+            </dl>
           </div>
-          <p id="no-records">No answers yet.</p>
+        </section>
+
+        <section id="ask-step" class="step">
+          <h2>Ask</h2>
+          <p class="later">Get the answer first. Its cost comes off your limit afterwards.</p>
+          <div class="body">
+            <form id="ask" autocomplete="off">
+              <label class="wide"><span class="unseen">Your question</span>
+                <textarea id="question" rows="3" required>What can I pay for with this?</textarea></label>
+              <div class="ask-row">
+                <label class="model">Model <select id="model"></select></label>
+                <p id="model-note" class="small"></p>
+                <button>Ask</button>
+              </div>
+            </form>
+            <ol id="stages" class="stages" aria-label="Progress of this question" hidden>
+              <li data-stage="limit">Limit checked</li>
+              <li data-stage="model">Model answering</li>
+              <li data-stage="charge">Charging</li>
+              <li data-stage="paid">Paid</li>
+            </ol>
+            <article id="reply" hidden>
+              <h3 id="asked"></h3>
+              <p id="answer" class="answer" hidden></p>
+            </article>
+            <div id="ask-notice"></div>
+          </div>
+        </section>
+
+        <section id="cancel-step" class="step">
+          <h2>Cancel anytime</h2>
+          <p class="later">It works even if our gateway is off.</p>
+          <p>Cancelling goes from your browser straight to Stellar, so it works even if our gateway is off.</p>
+          <button id="cancel" type="button" class="secondary">
+            <span data-method="allowance">Cancel permission</span>
+            <span data-method="smart_account" hidden>Remove access</span>
+          </button>
+        </section>
+
+        <section id="code-step" class="step">
+          <h2>Use it in your code</h2>
+          <p class="later">Any program that uses OpenAI's library can pay this way.</p>
+          <p>Text questions work through OpenAI's library. Change two things: the address and the key.</p>
+          <pre tabindex="0" aria-label="Python sample"><code id="snippet"></code></pre>
+          <button id="copy-token" class="secondary">Copy your key</button>
         </section>
       </div>
+
+      <aside class="instrument" aria-label="Limit and receipts">
+        <section id="meter" class="meter" aria-labelledby="meter-name">
+          <div class="meter-top">
+            <h2 id="meter-name"><span data-method="allowance">Left on your limit</span><span data-method="smart_account" hidden>Left in 24 hours</span></h2>
+            <p class="left"><output id="cap" aria-live="off">–</output> <span class="asset"></span></p>
+          </div>
+          <svg id="tape" class="tape" aria-hidden="true"></svg>
+          <dl class="facts">
+            <div><dt>Used</dt><dd id="used">–</dd></div>
+            <div><dt>Limit</dt><dd id="granted">–</dd></div>
+            <div>
+              <dt><span data-method="allowance">Wallet</span><span data-method="smart_account" hidden>Account</span></dt>
+              <dd><output id="balance" aria-live="off">–</output></dd>
+            </div>
+          </dl>
+          <p id="asset-honest" class="small"></p>
+          <p id="waiting" class="small" role="status" hidden></p>
+          <p id="refresh-problem" class="problem small" role="status" hidden></p>
+          <p class="meter-links">
+            <button id="get-funds" class="link" hidden>Get 5 test dollars</button>
+            <button id="add-trustline" class="link" hidden>Add a trustline for <span class="asset"></span></button>
+          </p>
+        </section>
+
+        <section id="receipts" class="receipts" aria-labelledby="receipts-name" tabindex="-1">
+          <h2 id="receipts-name" class="unseen">Receipts</h2>
+          <div class="slot" aria-hidden="true"></div>
+          <div id="records"></div>
+          <p id="no-records" class="small">Your receipts print here, one for each answer.</p>
+        </section>
+      </aside>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>

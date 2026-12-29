@@ -20,7 +20,8 @@ export async function call(path, { token, body, asset } = {}) {
     throw new GatewayUnreachable('The gateway cannot be reached. Check that it is running.');
   }
   if (!response.ok) {
-    throw Object.assign(new Error(reply.error.message), { status: response.status });
+    const { message, code } = reply.error;
+    throw Object.assign(new Error(message), { status: response.status, code });
   }
   return reply;
 }

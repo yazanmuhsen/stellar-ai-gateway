@@ -1,7 +1,9 @@
 // The page core: sign in, ask, prices and usage. It does not know how payment works. Granting
 // and cancelling sit in permission/, chosen by the payment method the gateway reports.
 import { GatewayUnreachable, call } from './gateway.js';
+import { Meter, savedLimit, saveLimit, shortAmount, still } from './meter.js';
 import * as allowance from './permission/allowance.js';
+import { receipt } from './receipts.js';
 import {
   PartlyDone, Stellar, formatUnits, parseUnits, shortAddress, unconfirmed,
 } from './stellar.js';
@@ -13,6 +15,8 @@ const PERMISSION_MODULES = {
   smart_account: () => import('./permission/smartAccount.js'),
 };
 const REFRESH_MS = 5000;
+const PAYING_REFRESH_MS = 1500; // while a payment is under way
+const DAY_MS = 86_400_000;
 const SESSION_KEY = 'gateway-session';
 const SIGNED_OUT_KEY = 'why-signed-out'; // a sentence that the page shows after a reload
 const EXPLORER = 'https://stellar.expert/explorer/testnet';
@@ -37,14 +41,53 @@ let stellar; // works on that asset
 let permission;
 let session = null; // { wallet, token, usage }, where usage is the gateway's last answer
 let looks = 0; // how often we looked for another budget. Only the last look counts
+let meter;
+let models; // what the gateway says about each model, by name
+let question = null; // the last one of this page: { stage, id }. See STAGES
+let hasSeenPaid = false; // the newest receipt was printed, and no new question has begun
+const printed = new Map(); // receipts on the page, by record: { shown, lines }
 
-function notify(message, { problem = false, txHash, more } = {}) {
+// What the gateway tells us, and when. It checks the limit and asks the model in one request, so
+// nobody outside can see where the first ends: both are under way until the answer is here.
+const STAGES = {
+  asking: { limit: 'now', model: 'now' },
+  refused: { limit: 'refused' },
+  noAnswer: { limit: 'done', model: 'refused' },
+  charging: { limit: 'done', model: 'done', charge: 'now' },
+  waiting: { limit: 'done', model: 'done' },
+  unpaid: { limit: 'done', model: 'done', charge: 'refused' },
+  paid: { limit: 'done', model: 'done', charge: 'done', paid: 'done' },
+};
+
+/**
+ * Say what a step did. `happened` explains it in one or two sentences, for who wants to know, and
+ * has the link to the transaction.
+ */
+function notify(message, { problem = false, txHash, more, happened } = {}) {
   const notice = $('notice');
   notice.hidden = false;
   notice.classList.toggle('problem', problem);
-  notice.textContent = message;
+  const said = document.createElement('p');
+  said.textContent = message;
+  notice.replaceChildren(said);
   if (txHash) more = link(`${EXPLORER}/tx/${txHash}`, 'View the transaction');
-  if (more) notice.append(' ', more);
+  if (happened) {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'What just happened?';
+    const explained = document.createElement('p');
+    explained.append(happened, ...(more ? [' ', more] : []));
+    details.append(summary, explained);
+    notice.append(details);
+  } else if (more) {
+    said.append(' ', more);
+  }
+  notice.scrollIntoView({ block: 'nearest', behavior: still.matches ? 'auto' : 'smooth' });
+}
+
+/** Beside the step it is about. Moving it only when needed keeps what a screen reader follows. */
+function placeNotice(place) {
+  if ($('notice').parentElement.id !== place) $(place).append($('notice'));
 }
 
 function link(href, text) {
@@ -66,14 +109,17 @@ function nothingDone(sentence, error, wallet) {
 function onAction(id, event, action) {
   $(id).addEventListener(event, async (occurred) => {
     occurred.preventDefault();
+    placeNotice(id === 'ask' ? 'ask-notice' : 'notice-place');
     const button = occurred.submitter ?? occurred.currentTarget;
     button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
     try {
       await action();
     } catch (error) {
       notify(error.message, { problem: true });
     } finally {
       button.disabled = false;
+      button.removeAttribute('aria-busy');
     }
     await refresh();
     await lookForOtherBudget();
@@ -105,11 +151,13 @@ function restoreSession() {
 
 function startSession(newSession) {
   session = newSession;
-  $('address').textContent = session.wallet.address;
+  $('address').textContent = shortAddress(session.wallet.address);
+  $('address').title = session.wallet.address;
   showSnippet();
   $('connect').hidden = true;
   $('signed-in').hidden = false;
   showSmartAccount();
+  showSteps();
 }
 
 /** The code pays in the asset that the page shows. Without the header, the gateway takes dollars. */
@@ -152,9 +200,15 @@ function sayWhySignedOut() {
 
 /** Demo mode only: create the account, allow it to hold the test dollar, and fund it. */
 async function getTestFunds(wallet) {
-  notify('Preparing the test wallet. This takes about 15 seconds.');
-  if (!(await stellar.accountExists(wallet.address))) await stellar.createTestAccount(wallet.address);
-  if (!(await stellar.canHoldAsset(wallet.address))) await stellar.addTrustline(wallet);
+  if (!(await stellar.accountExists(wallet.address))) {
+    notify('Creating a testnet account for this wallet (1 of 3).');
+    await stellar.createTestAccount(wallet.address);
+  }
+  if (!(await stellar.canHoldAsset(wallet.address))) {
+    notify('Letting the account hold test dollars (2 of 3).');
+    await stellar.addTrustline(wallet);
+  }
+  notify('Sending 5 test dollars (3 of 3).');
   const { tx_hash: txHash } = await call('/demo/fund', { body: { address: wallet.address } });
   notify('Added 5 test dollars.', { txHash });
 }
@@ -244,7 +298,7 @@ async function refresh() {
     if (session !== current) return;
     if (error.status === 401) return signOut(error.message);
     // Old numbers stay visible but faded, so they are not mistaken for current ones.
-    document.querySelector('.account').classList.add('stale');
+    $('meter').classList.add('stale');
     // Beside the numbers, not in the notice: there it would cover the result of a step.
     $('refresh-problem').textContent = error.message;
     $('refresh-problem').hidden = false;
@@ -268,17 +322,171 @@ async function lookForOtherBudget() {
 }
 
 function showUsage(usage) {
-  document.querySelector('.account').classList.remove('stale');
+  $('meter').classList.remove('stale');
   $('refresh-problem').hidden = true;
-  $('balance').textContent = shortAmount(usage.balance);
-  $('cap').textContent = shortAmount(usage.cap_remaining);
+  showMeter(usage);
   $('linked-elsewhere').hidden = !isElsewhere(usage);
   if (isElsewhere(usage)) showAddress('linked-account', usage.payer);
   // "In the next step" is true only as long as this smart account has no budget.
   $('before-budget').hidden = Boolean(usage.expires_ledger) && !isElsewhere(usage);
   showWaiting(usage);
-  $('records').replaceChildren(...usage.records.map(usageRow));
+  showReceipts(usage.records);
   $('no-records').hidden = usage.records.length > 0;
+  followPayment(usage.records);
+  showSteps();
+}
+
+/** The balance, what is left, and what was used if this browser knows the limit. */
+function showMeter(usage) {
+  const { units, until } = savedLimit(session.wallet.address, asset.code) ?? {};
+  const left = parseUnits(usage.cap_remaining);
+  const isKnown = left > 0n && units !== undefined && BigInt(units) >= left;
+  $('balance').textContent = shortAmount(usage.balance);
+  $('used').textContent = isKnown ? shortAmount(formatUnits(BigInt(units) - left)) : '–';
+  $('granted').textContent = isKnown ? shortAmount(formatUnits(BigInt(units))) : '–';
+  // Offered when a wallet runs low. The gateway refuses if it holds five or more.
+  $('get-funds').hidden = !config.demo_mode || usesSmartAccount() || !isDollar()
+    || parseUnits(usage.balance) >= parseUnits('1');
+  meter.show(usage.cap_remaining, isKnown ? Number(units) : null);
+  const period = usesSmartAccount() ? ' in any 24 hours' : ' in total';
+  const day = new Date(until).toLocaleDateString([], { day: 'numeric', month: 'long' });
+  $('limit-summary').textContent = isKnown
+    ? `We can take up to ${shortAmount(formatUnits(BigInt(units)))} ${asset.code}${period}, until ${day}.`
+    : `We can still take up to ${shortAmount(usage.cap_remaining)} ${asset.code}.`;
+}
+
+/** Print what is new. Lines that are on the page already stay as they are. */
+function showReceipts(records) {
+  const isFirstLook = printed.size === 0 && !question;
+  const papers = records.map((record, index) => {
+    const known = printed.get(record.id);
+    // Of one payment for several answers, the newest receipt has the fee.
+    const newest = records.findIndex(({ tx_hash: hash }) => hash === record.tx_hash);
+    const feeIsAbove = Boolean(record.tx_hash) && newest < index;
+    const shown = JSON.stringify([record, feeIsAbove]);
+    if (known?.shown === shown) {
+      if (index === 1 && known.wasNewest) known.paper.open = false;
+      known.wasNewest = index === 0;
+      return known.paper;
+    }
+    const isOpen = known ? known.paper.open : index === 0;
+    const paper = receipt(record, { feeIsAbove, waits: waits(record), isOpen });
+    const names = [...paper.querySelectorAll('.line, .note, .transaction')];
+    if (!isFirstLook) {
+      const fresh = names.filter((line) => !known?.lines.has(line.textContent));
+      fresh.forEach((line, place) => {
+        line.classList.add('fresh');
+        line.style.setProperty('--place', place);
+      });
+      if (!known) paper.classList.add('feeding');
+    }
+    const lines = new Set(names.map((line) => line.textContent));
+    printed.set(record.id, { shown, paper, lines, wasNewest: index === 0 });
+    return paper;
+  });
+  const places = [...$('records').children];
+  // Moving a paper would start its motion again, so nothing is touched if nothing changed.
+  if (papers.length !== places.length || papers.some((paper, index) => paper !== places[index])) {
+    $('records').replaceChildren(...papers);
+  }
+}
+
+/** Follow the payment of this page's question, from what the gateway says about its record. */
+function followPayment(records) {
+  if (question?.stage !== 'charging' && question?.stage !== 'waiting' && question?.stage !== 'unpaid') return;
+  const record = records.find(({ id }) => id === question.id);
+  if (!record) return;
+  if (record.state === 'paid') {
+    setStage('paid');
+    hasSeenPaid = true;
+    placeNotice('ask-notice');
+    notify(`Paid ${record.total} ${record.asset}, after the answer.`, {
+      txHash: record.tx_hash,
+      happened: 'The gateway added up the tokens and the network fee, and took exactly that from your limit. Stellar checked the limit before it moved the money.',
+    });
+    flyAmount(record);
+  } else if (record.state === 'unpaid') {
+    if (question.stage === 'unpaid') return;
+    setStage('unpaid');
+    placeNotice('ask-notice');
+    notify('This answer is not paid yet. Check your limit and your balance. It is collected first, before your next question.', { problem: true });
+  } else if (waits(record)) {
+    setStage('waiting');
+  } else {
+    setStage('charging');
+  }
+}
+
+function setStage(stage) {
+  question.stage = stage;
+  $('stages').hidden = false;
+  for (const item of $('stages').children) {
+    const state = STAGES[stage][item.dataset.stage] ?? 'later';
+    item.dataset.state = state;
+    if (state === 'now') item.setAttribute('aria-current', 'step');
+    else item.removeAttribute('aria-current');
+  }
+}
+
+/** The amount leaves the meter and lands on the receipt, while the tape moves by the same amount. */
+function flyAmount(record) {
+  const total = printed.get(record.id)?.paper.querySelector('.total');
+  if (still.matches || !total || record.asset !== asset.code) return;
+  const from = $('tape').getBoundingClientRect();
+  const to = total.getBoundingClientRect();
+  if (!to.width || !from.width) return;
+  const chip = document.createElement('span');
+  chip.className = 'chip';
+  chip.setAttribute('aria-hidden', 'true');
+  chip.textContent = `−${record.total}`;
+  document.body.append(chip);
+  const own = chip.getBoundingClientRect();
+  const start = [from.left + from.width * 0.6 - own.width / 2, from.bottom - own.height / 2];
+  const end = [to.right - own.width, to.top + (to.height - own.height) / 2];
+  const at = ([x, y]) => `translate(${x}px, ${y}px)`;
+  total.classList.add('landing');
+  chip.animate([
+    { transform: at(start), opacity: 0 },
+    { transform: at(start), opacity: 1, offset: 0.15 },
+    { transform: at(start), opacity: 1, offset: 0.45, easing: 'cubic-bezier(.6,0,.2,1)' },
+    { transform: at(end), opacity: 1 },
+  ], { duration: 1500, fill: 'both' }).finished.finally(() => {
+    chip.remove();
+    total.classList.remove('landing');
+  });
+}
+
+/** Where the user is. Only the next thing to do stands out. */
+function currentStep() {
+  if (!session) return 'connect';
+  if (usesSmartAccount() && !savedAccount()) return 'account';
+  if (['charging'].includes(question?.stage)) return 'paid';
+  if (!session.usage || parseUnits(session.usage.cap_remaining) === 0n) return 'limit';
+  return hasSeenPaid ? 'paid' : 'ask';
+}
+
+function showSteps() {
+  const now = currentStep();
+  const usage = session?.usage;
+  const hasLimit = Boolean(usage) && parseUnits(usage.cap_remaining) > 0n;
+  const hasPaid = Boolean(usage?.records.some(({ state }) => state === 'paid'));
+  document.body.dataset.step = now;
+  const done = { connect: Boolean(session), limit: hasLimit, ask: hasPaid, paid: hasPaid };
+  for (const item of $('rail').children) {
+    const { step } = item.dataset;
+    const isNow = step === now || (now === 'account' && step === 'limit');
+    item.dataset.state = isNow ? 'now' : done[step] ? 'done' : 'later';
+    if (isNow) item.setAttribute('aria-current', 'step');
+    else item.removeAttribute('aria-current');
+  }
+  $('limit').dataset.state = hasLimit ? 'done' : now === 'limit' ? 'now' : 'later';
+  $('ask-step').dataset.state = hasLimit || usage?.records.length ? 'now' : 'later';
+  $('limit-name').textContent = hasLimit ? 'Your limit' : 'Set your limit';
+  $('limit-set').hidden = !hasLimit;
+  $('meter').dataset.state = hasLimit ? 'on' : 'off';
+  for (const id of ['cancel-step', 'code-step']) $(id).dataset.state = session ? 'now' : 'later';
+  $('cancel').disabled ||= !session;
+  if (session && !$('cancel').hasAttribute('aria-busy')) $('cancel').disabled = false;
 }
 
 /** Does this answer wait for a payment that takes several? With one each, it is being paid. */
@@ -294,67 +502,21 @@ function showWaiting({ asset: code, waiting, records }) {
   $('waiting').textContent = `${answers} to be paid together: ${waiting} ${code} plus one network fee`;
 }
 
-/** Drop needless zeros but keep two decimals: "0.1000000" becomes "0.10". */
-function shortAmount(amount) {
-  return amount.replace(/(\.\d\d\d*?)0+$/, '$1');
-}
-
-/** Rows are newest first. Of one payment for several answers, the newest row has the fee. */
-function usageRow(record, index, records) {
-  const newest = records.findIndex(({ tx_hash: hash }) => hash === record.tx_hash);
-  const feeIsAbove = Boolean(record.tx_hash) && newest < index;
-  const row = document.createElement('tr');
-  const cells = [
-    new Date(record.created_at).toLocaleTimeString(),
-    record.simulated ? `${record.model} (simulated)` : record.model,
-    `${record.input_tokens} / ${record.output_tokens}`,
-    record.ai_cost,
-    feeIsAbove ? 'paid with the fee above' : record.network_fee,
-    totalCell(record),
-    paymentCell(record),
-  ];
-  for (const content of cells) {
-    const cell = document.createElement('td');
-    cell.append(content);
-    row.append(cell);
-  }
-  return row;
-}
-
-/** The total with its asset. Under it, the prices it was worked out with (FR-19). */
-function totalCell(record) {
-  const total = `${record.total} ${record.asset}`;
-  if (!(record.asset in PRICED_ASSETS)) return total;
-  const prices = [`1 ${record.asset} = $${shortPrice(record.asset_usd)}`];
-  // The network fee is paid in XLM, so a row in EURC needs that price too.
-  if (record.asset !== 'XLM') prices.push(`1 XLM = $${shortPrice(record.xlm_usd)} for the fee`);
-  const line = document.createElement('small');
-  const published = new Date(record.rate_time).toLocaleTimeString();
-  line.textContent = `${prices.join(', ')}, published at ${published}`;
-  const cell = document.createDocumentFragment();
-  cell.append(total, line);
-  return cell;
-}
-
-/** Cut a price to six decimals: the gateway sends fourteen. */
-function shortPrice(price) {
-  return price.replace(/(\.\d{6})\d+$/, '$1');
-}
-
-function paymentCell(record) {
-  if (record.state === 'failed') return 'no answer, not charged';
-  const paying = record.state === 'answered' || record.state === 'submitted';
-  const state = waits(record) ? 'waits' : paying ? 'paying…' : record.state;
-  return record.explorer_url ? link(record.explorer_url, state) : state;
-}
-
 async function showModels() {
   const { data } = await call('/v1/models');
-  $('model').replaceChildren(...data.map((model) => {
-    const price = `$${model.input_usd_per_million} in, $${model.output_usd_per_million} out per million tokens`;
-    const label = model.owned_by.includes('simulated') ? `${model.id} (simulated)` : model.id;
-    return new Option(`${label}: ${price}`, model.id);
-  }));
+  $('model').replaceChildren(...data.map(({ id }) => new Option(id)));
+  models = new Map(data.map((model) => [model.id, model]));
+  showModel();
+}
+
+function showModel() {
+  const { owned_by: owner, input_usd_per_million: input, output_usd_per_million: output } = models.get($('model').value);
+  const simulated = document.createElement('strong');
+  simulated.textContent = 'Simulated model. ';
+  $('model-note').replaceChildren(
+    ...(owner.includes('simulated') ? [simulated] : []),
+    `$${input} in and $${output} out per million tokens, plus the network fee.`,
+  );
 }
 
 // The asset to pay in
@@ -370,13 +532,14 @@ async function chooseAsset() {
   const { cap = DEFAULT_CAP, note = '' } = PRICED_ASSETS[asset.code] ?? {};
   for (const label of document.querySelectorAll('.asset')) label.textContent = asset.code;
   // The numbers of the asset before must not stand beside the new name.
-  for (const id of ['balance', 'cap']) $(id).textContent = '…';
+  meter.clear();
+  for (const id of ['balance', 'used', 'granted']) $(id).textContent = '–';
+  $('asset-honest').textContent = asset.code === 'DUSD' ? 'DUSD: test dollar, no value.' : `Testnet ${asset.code}, no value.`;
   $('waiting').hidden = true;
   clearAnswer(); // it was paid in the asset before
   $('grant-amount').value = cap;
   $('asset-note').textContent = note;
   $('asset-note').hidden = !note;
-  $('get-funds').hidden = !config.demo_mode || usesSmartAccount() || !isDollar();
   if (session) showSnippet();
   await offerTrustline();
 }
@@ -417,9 +580,11 @@ async function sayCancelled(result, cancelled, address) {
 
 // Buttons
 
+const SIGNED_IN = 'Your wallet signed one message, which proves that the address is yours. No money moved.';
+
 onAction('connect-varial', 'click', async () => {
   await signIn(await connectVarial(config.network_passphrase));
-  notify('Signed in.');
+  notify('Signed in.', { happened: SIGNED_IN });
 });
 
 onAction('connect-throwaway', 'click', async () => {
@@ -427,9 +592,9 @@ onAction('connect-throwaway', 'click', async () => {
   // With a smart account the money goes there, and this wallet only signs in.
   if (!usesSmartAccount() && !(await stellar.canHoldAsset(wallet.address))) await getTestFunds(wallet);
   await signIn(wallet);
-  const next = !usesSmartAccount() ? 'set a permission'
+  const next = !usesSmartAccount() ? 'set your limit'
     : savedAccount() ? 'check your daily budget' : 'create a smart account';
-  notify(`Signed in with a test wallet that lives in this browser. Next, ${next}.`);
+  notify(`Signed in with a test wallet that lives in this browser. Next, ${next}.`, { happened: SIGNED_IN });
 });
 
 onAction('pay-in', 'change', chooseAsset);
@@ -482,6 +647,8 @@ onAction('grant', 'submit', async () => {
   // Read only once: the box can be changed while we wait.
   const amount = $('grant-amount').value.trim();
   const { code } = asset;
+  const days = Number($('grant-days').value);
+  const { address } = session.wallet;
   const units = parseUnits(amount);
   if (units === 0n) throw new Error(`Enter an amount above zero, or use ${$('cancel').innerText.trim()}.`);
   const elsewhere = accessElsewhere(); // before this budget takes its place at the gateway
@@ -491,13 +658,19 @@ onAction('grant', 'submit', async () => {
       stellar,
       wallet: session.wallet,
       units,
-      days: Number($('grant-days').value),
+      days,
       token: session.token,
       say: notify,
     });
     $('other-budget').hidden = true; // the new budget took the place of all others
+    saveLimit(address, code, { units: units.toString(), until: Date.now() + days * DAY_MS });
+    openLimit(false);
+    hasSeenPaid = false;
     const period = usesSmartAccount() ? ' in any 24 hours' : '';
-    notify(`Allowed up to ${shortAmount(amount)} ${code}${period}.${elsewhere}`, { txHash });
+    notify(`Allowed up to ${shortAmount(amount)} ${code}${period}.${elsewhere}`, {
+      txHash,
+      happened: 'You told Stellar the most this gateway may take. No money moved, and your money stays with you.',
+    });
   } catch (error) {
     throw nothingDone('Nothing was granted.', error, session.wallet);
   }
@@ -524,26 +697,80 @@ async function removeAccess(network, wallet) {
  * another asset, or under the notice that the permission has ended.
  */
 function clearAnswer() {
+  $('reply').hidden = true;
   $('answer').hidden = true;
   $('answer').textContent = '';
+  $('stages').hidden = true;
 }
 
 onAction('ask', 'submit', async () => {
-  const waiting = 'Waiting for the answer.';
+  const asked = $('question').value;
   clearAnswer();
-  notify(waiting);
-  const reply = await call('/v1/chat/completions', {
-    token: session.token,
-    asset: asset.code,
-    body: {
-      model: $('model').value,
-      messages: [{ role: 'user', content: $('question').value }],
-    },
-  });
-  if ($('notice').textContent === waiting) $('notice').hidden = true; // not another step's result
+  $('notice').hidden = true;
+  hasSeenPaid = false;
+  openLimit(false);
+  const thisQuestion = { stage: 'asking' };
+  question = thisQuestion;
+  setStage('asking');
+  $('asked').textContent = asked;
+  $('reply').hidden = false;
+  let reply;
+  try {
+    reply = await call('/v1/chat/completions', {
+      token: session.token,
+      asset: asset.code,
+      body: { model: $('model').value, messages: [{ role: 'user', content: asked }] },
+    });
+  } catch (error) {
+    if (question === thisQuestion) {
+      $('reply').hidden = true;
+      if (error.status === 402) setStage('refused');
+      else if (error.code === 'provider_error') setStage('noAnswer');
+      else $('stages').hidden = true;
+    }
+    throw error;
+  }
+  question.id = reply.id;
+  if (!$('stages').hidden) setStage('charging');
   // textContent, never innerHTML: a model's answer must not be able to run code here.
   $('answer').textContent = reply.choices[0].message.content;
   $('answer').hidden = false;
+  $('reply').hidden = false;
+  showSteps();
+  watchPayment();
+});
+
+/** Look more often until this payment is done. The usual refresh goes on after that. */
+async function watchPayment() {
+  const watched = question;
+  for (let tries = 0; tries < 40 && question === watched && watched.stage === 'charging'; tries += 1) {
+    await new Promise((resolve) => { setTimeout(resolve, PAYING_REFRESH_MS); });
+    await refresh();
+  }
+}
+
+$('question').addEventListener('input', () => {
+  hasSeenPaid = false;
+  showSteps();
+});
+$('question').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) $('ask').requestSubmit();
+});
+$('model').addEventListener('change', () => {
+  showModel();
+  if (session) showSnippet();
+});
+
+function openLimit(isOpen) {
+  $('limit').classList.toggle('open', isOpen);
+  $('change-limit').setAttribute('aria-expanded', isOpen);
+  $('change-limit').textContent = isOpen ? 'Close' : 'Change limit';
+}
+$('change-limit').addEventListener('click', () => openLimit(!$('limit').classList.contains('open')));
+
+onAction('copy-address', 'click', async () => {
+  await navigator.clipboard.writeText(session.wallet.address);
+  notify('Copied the address of your wallet.');
 });
 
 onAction('copy-token', 'click', async () => {
@@ -558,6 +785,8 @@ function showTextsFor(method) {
 }
 
 async function start() {
+  meter = new Meter($('cap'), $('tape'));
+  showSteps();
   sayWhySignedOut();
   try {
     config = await call('/config');
@@ -570,10 +799,9 @@ async function start() {
   permission = await PERMISSION_MODULES[config.payment_method]();
   $('pay-in').replaceChildren(...config.assets.map(({ code }) => new Option(code)));
   $('pay-in-label').hidden = config.assets.length === 1;
-  $('per-asset').hidden = config.assets.length === 1;
   await chooseAsset();
-  $('signed-in').classList.toggle('steps', usesSmartAccount());
   $('connect-throwaway').hidden = !config.demo_mode;
+  $('throwaway-note').hidden = !config.demo_mode;
   $('add-test-money').hidden = !config.demo_mode;
   $('add-money').hidden = config.demo_mode;
   await showModels();
