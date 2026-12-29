@@ -15,14 +15,15 @@
 //
 // Optional variables: CHROME (path of the browser), CHROME_FLAGS (extra flags, separated by
 // spaces), PAGE (the gateway's address, if its PORT is not 8000), SCREENSHOT (a file for a
-// picture of the page with rows in two assets, taken by "assets").
+// picture of the page with receipts in two assets, taken by "assets").
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { StrKey } from '@stellar/stellar-sdk';
 import {
-  EXPLORER, PAGE, allow, ask, callIn, check, config, createAccount, finish, gatewayHasAccess,
-  newestPayment, notice, openPage, readCall, readRecipients, readRule, savedAccount,
+  EXPLORER, PAGE, allow, ask, askGateway, callIn, check, config, createAccount, finish,
+  gatewayHasAccess,
+  newestPayment, notice, openLimit, openPage, readCall, readReceipt, readRecipients, readRule, savedAccount,
   saysOtherBudget, shows, signIn, signInAs, test,
 } from './helpers.mjs';
 import { parseUnits } from '../../web/src/stellar.js';
@@ -35,7 +36,7 @@ const REMOVED = 'Cancelled. The gateway can take nothing more from this smart ac
 const NOTHING = 'There was nothing to remove';
 const STELLAR = `${config.rpc_url}/**`;
 const DOLLAR = config.assets[0].code;
-const TOTAL = '#records tr:first-child td:nth-child(6)';
+const TOTAL = '#records .receipt:first-child .total dd';
 
 /** Create a smart account with money and a budget. */
 async function setUp(page) {
@@ -44,14 +45,15 @@ async function setUp(page) {
 }
 
 /** FR-18b: the same check runs under both payment methods. */
-async function checkUsageRow(page) {
-  const columns = await page.locator('thead th').allTextContents();
-  const expected = 'Time|Model|Tokens in / out|AI cost|Network fee|Total|Payment';
-  check(columns.join('|') === expected, `columns are ${columns}`);
-  const row = await page.locator('#records tr').first().locator('td').allTextContents();
-  const units = row.slice(3, 6).map((text) => BigInt(text.split(' ')[0].replace('.', '')));
-  check(units[0] > 0n && units[0] + units[1] === units[2], `costs do not add up: ${row}`);
-  check(row[1] === 'demo-model (simulated)' && row[6] === 'paid', `unexpected row: ${row}`);
+async function checkReceipt(page) {
+  const lines = await readReceipt(page);
+  for (const name of ['Tokens in', 'Tokens out', 'AI cost', 'Network fee', 'Total paid']) {
+    check(/\d/.test(lines[name]), `the receipt has no "${name}": ${Object.keys(lines)}`);
+  }
+  const units = (name) => parseUnits((lines[name] ?? '0').split(' ')[0].replace('−', ''));
+  const sum = units('AI cost') + units('Network fee') - units('Fee credit');
+  check(units('AI cost') > 0n && sum === units('Total paid'), `the parts do not add up: ${JSON.stringify(lines)}`);
+  check(lines.Model === 'demo-model' && lines[''] === 'Simulated model', `it names ${lines.Model}`);
 }
 
 async function smartAccount() {
@@ -60,13 +62,16 @@ async function smartAccount() {
 
   await test('FR-14f', 'Asking without a smart account is refused with a next step', async () => {
     await signIn(page);
-    check((await ask(page)) === NO_BUDGET, 'expected a refusal');
+    // The page does not offer to ask yet, so this asks the gateway itself.
+    check(!(await page.isVisible('#ask')), 'asking is offered before there is an account');
+    check(await page.isVisible('#create-account'), 'the next step is missing');
+    check((await askGateway(page)) === NO_BUDGET, 'expected a refusal');
   });
 
   await test('FR-14a', 'Create an account with a passkey', async () => {
     await page.click('#create-account');
     const hash = await notice(page, 'Your smart account is ready');
-    account = await page.textContent('#account-address');
+    account = await page.getAttribute('#account-address', 'title');
     check(StrKey.isValidContract(account), `not an account address: ${account}`);
     const href = await page.getAttribute('#account-address a', 'href');
     check(href === `${EXPLORER}/contract/${account}`, `wrong link: ${href}`);
@@ -75,6 +80,7 @@ async function smartAccount() {
 
   await test('FR-14d', 'Decline the passkey while granting (user verification switched off)', async () => {
     await page.approvePasskeys(false);
+    await openLimit(page);
     await page.click('#grant button:not([type])');
     await notice(page, 'Nothing was granted. The passkey request was cancelled');
     await page.approvePasskeys(true);
@@ -119,7 +125,7 @@ async function smartAccount() {
     return [hash];
   });
 
-  await test('FR-18b', 'The usage row has the usual columns and adds up', () => checkUsageRow(page));
+  await test('FR-18b', 'The receipt has every line and adds up', () => checkReceipt(page));
 
   await test('FR-15b', 'A budget of 0.0121 pays for one question, not two', async () => {
     const before = page.passkeysUsed;
@@ -221,7 +227,7 @@ async function twoTabs() {
     await notice(second, 'Another tab of this browser was faster');
     ({ account } = await savedAccount(first));
     for (const tab of [first, second]) {
-      check((await tab.textContent('#account-address')) === account, 'a tab shows another account');
+      check((await tab.getAttribute('#account-address', 'title')) === account, 'a tab shows another account');
     }
     return hashes;
   });
@@ -253,14 +259,14 @@ async function twoBrowsers() {
     const hashes = await setUp(home);
     ({ account: atHome } = await savedAccount(home));
     await signInAs(home, office);
-    await office.locator('#linked-elsewhere', { hasText: atHome }).waitFor();
+    await office.locator('#linked-elsewhere', { hasText: short(atHome) }).waitFor();
     check((await removeNothing(office)).includes(short(atHome)), 'the other account is not named');
 
     hashes.push(...await createAccount(office));
     ({ account: atOffice } = await savedAccount(office));
     await shows(office, 'balance', '5.00');
     await shows(office, 'cap', '0.00'); // this account has no budget, although the other one has
-    await office.locator('#linked-elsewhere', { hasText: atHome }).waitFor();
+    await office.locator('#linked-elsewhere', { hasText: short(atHome) }).waitFor();
     check((await removeNothing(office)).includes(short(atHome)), 'the other account is not named');
     check(await gatewayHasAccess(atHome), 'the page was wrong: there is no access left');
     return hashes;
@@ -285,7 +291,7 @@ async function twoBrowsers() {
     await office.click('#cancel');
     const second = await notice(office, REMOVED);
     check(!(await gatewayHasAccess(atOffice)), 'the gateway still has access at the office');
-    check((await ask(office)) === NO_BUDGET, 'expected a refusal');
+    check((await askGateway(office)) === NO_BUDGET, 'expected a refusal');
     return [granted, first, second];
   });
 }
@@ -315,7 +321,7 @@ async function nextWallet() {
       sessionStorage.setItem('gateway-session', JSON.stringify({ ...saved, token: 'old' }));
     });
     await page.reload();
-    await notice(page, 'The gateway token is missing, wrong or expired');
+    await notice(page, 'Your session has ended');
     await page.locator('#connect').waitFor();
   });
 }
@@ -332,6 +338,7 @@ async function allowLate(page) {
     return route.abort();
   };
   await page.route(STELLAR, keep);
+  await openLimit(page);
   await page.click('#grant button:not([type])');
   while (!kept) await page.waitForTimeout(100);
   return async () => {
@@ -403,6 +410,7 @@ async function lateBudget() {
     const arrive = await allowLate(page);
     await notice(page, 'This step is not confirmed');
     await page.approvePasskeys(false);
+    await openLimit(page);
     await page.click('#grant button:not([type])');
     await notice(page, 'But an earlier step is not confirmed');
     await page.approvePasskeys(true);
@@ -419,7 +427,10 @@ async function removeMidway() {
 
   await test('L2-7a', 'Remove access while an answer is being generated', async () => {
     const hashes = await setUp(page);
+    await shows(page, 'cap', '0.10'); // from now on the page offers to ask
+    const sent = page.waitForRequest('**/v1/chat/completions');
     const answer = ask(page);
+    await sent;
     await page.click('#cancel');
     hashes.push(await notice(page, REMOVED));
     check((await answer) === 'answered', 'the answer did not arrive');
@@ -429,7 +440,7 @@ async function removeMidway() {
 
   await test('L2-7b', 'The next question is refused and names the amount', async () => {
     check((await ask(page)) === 'unpaid_balance', 'expected a refusal');
-    await notice(page, 'An earlier answer is still unpaid: 0.0');
+    await notice(page, 'You owe 0.0');
   });
 
   await test('L2-7c', 'Signing in again does not help', async () => {
@@ -448,9 +459,9 @@ async function removeMidway() {
     const granted = await allow(page, '0.10');
     check((await ask(page)) === 'answered', 'expected an answer');
     const second = await newestPayment(page, 2, 'paid');
-    const href = await page.getAttribute('#records tr:nth-child(2) a', 'href');
+    const href = await page.getAttribute('#records .receipt:nth-child(2) .transaction a', 'href');
     const first = href.split('/').at(-1);
-    check(first !== second, 'both rows name the same payment');
+    check(first !== second, 'both receipts name the same payment');
     await Promise.all([callIn(first), callIn(second)]); // both succeeded
     return [granted, first, second];
   });
@@ -474,12 +485,12 @@ async function allowance() {
     check((await ask(page)) === NO_BUDGET, 'expected a refusal');
     return [granted, paid, cancelled];
   });
-  await test('FR-18b', 'The usage row has the usual columns and adds up', () => checkUsageRow(page));
+  await test('FR-18b', 'The receipt has every line and adds up', () => checkReceipt(page));
 
   await test('FR-8', 'Cancel without the gateway, and keep seeing the result', async () => {
     const granted = await allow(page, '0.10');
     await page.route(`${PAGE}/**`, (route) => route.abort());
-    await page.locator('#refresh-problem', { hasText: 'The gateway cannot be reached' }).waitFor();
+    await page.locator('#offline', { hasText: 'Our gateway is offline' }).waitFor();
     await page.click('#cancel');
     const cancelled = await notice(page, CANCELLED);
     await page.waitForTimeout(6000); // the page asks the gateway again every five seconds
@@ -493,6 +504,7 @@ async function allowance() {
 
 /** Choose the asset to pay in, and wait for its balance. */
 async function payIn(page, code) {
+  await openLimit(page);
   await page.selectOption('#pay-in', code);
   await page.locator('#balance', { hasText: /\d/ }).waitFor({ timeout: 30_000 });
   const units = await page.locator('.asset:visible').allTextContents();
@@ -513,18 +525,20 @@ async function fellByTotal(page, before) {
   }
 }
 
-/** FR-19: a row in EURC or XLM names the asset, its price and when the price was published. */
+/** FR-19: a receipt in EURC or XLM names the asset, its price and when the price was published. */
 async function checkPricedRow(page, code) {
   const total = await page.textContent(TOTAL);
+  check(new RegExp(`^\\d+\\.\\d{7} ${code}$`).test(total), `the total says "${total}"`);
   const prices = code === 'XLM' ? '' : ', 1 XLM = \\$\\d+\\.\\d+ for the fee';
-  const expected = `^\\d+\\.\\d{7} ${code}1 ${code} = \\$\\d+\\.\\d+${prices}, published at \\d`;
-  check(new RegExp(expected).test(total), `the total says "${total}"`);
+  const expected = `1 ${code} = \\$\\d+\\.\\d+${prices}, published at \\d`;
+  const notes = (await page.locator('#records .receipt:first-child .note').allTextContents()).join(' ');
+  check(new RegExp(expected).test(notes), `the receipt says "${notes}"`);
 }
 
 async function assets() {
   const page = await openPage();
 
-  await test('FR-19a', 'Pay in XLM: the row has asset, price and time, and the balance falls', async () => {
+  await test('FR-19a', 'Pay in XLM: the receipt has asset, price and time, and the balance falls', async () => {
     await signIn(page);
     const offered = await page.locator('#pay-in option').allTextContents();
     check(offered.join() === config.assets.map(({ code }) => code).join(), `offered: ${offered}`);
@@ -546,20 +560,24 @@ async function assets() {
     return [granted, paid];
   });
 
-  await test('FR-19a', 'Back to the dollar: both rows are shown, each in its asset', async () => {
+  await test('FR-19a', 'Back to the dollar: both receipts are shown, each in its asset', async () => {
     await payIn(page, DOLLAR);
     await shows(page, 'balance', '5.00');
-    check(await page.isVisible('#get-funds'), 'test dollars are not offered');
+    check(!(await page.isVisible('#get-funds')), 'test dollars are offered to a wallet that has them');
     check((await page.inputValue('#grant-amount')) === '0.10', 'the cap offered is not 0.10');
     const code = await page.textContent('#snippet');
     check(!code.includes('X-Payment-Asset'), `the code for dollars names an asset:\n${code}`);
     const granted = await allow(page, '0.10');
     check((await ask(page)) === 'answered', 'expected an answer');
     const paid = await newestPayment(page, 2, 'paid');
-    const totals = await page.locator('#records td:nth-child(6)').allTextContents();
-    check(totals[0].endsWith(` ${DOLLAR}`) && totals[1].includes(' XLM1 XLM = $'), `totals: ${totals}`);
-    await page.fill('#grant-amount', '0.10'); // not the 9.99 that `allow` leaves there
-    if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT, fullPage: true });
+    const totals = await page.locator('#records .total dd').allTextContents();
+    check(totals[0].endsWith(` ${DOLLAR}`) && totals[1].endsWith(' XLM'), `totals: ${totals}`);
+    if (process.env.SCREENSHOT) {
+      await page.setViewportSize({ width: 1440, height: 1200 });
+      await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+      await page.waitForTimeout(3000); // until the receipt is printed
+      await page.screenshot({ path: process.env.SCREENSHOT });
+    }
     return [granted, paid];
   });
 
@@ -581,7 +599,7 @@ async function assets() {
   await test('FR-19d', 'Cancel the dollar too: only now the page says "nothing more"', async () => {
     await page.click('#cancel');
     const cancelled = await notice(page, CANCELLED);
-    const said = (await page.textContent('#notice')).replace('View the transaction', '').trim();
+    const said = (await page.textContent('#notice > p')).trim();
     check(said === CANCELLED, `the page says "${said}"`);
     await shows(page, 'cap', '0.00');
     return [cancelled];
@@ -609,9 +627,9 @@ async function stalePrice() {
     await shows(page, 'cap', '1.00'); // by now the balance is without the fee of the grant
     const before = await unitsOf(page, '#balance');
     check((await ask(page)) === 'price_unavailable', 'expected a refusal');
-    await notice(page, 'There is no recent price for this asset that we can trust. Nothing was charged');
+    await notice(page, 'There is no recent price for XLM that we can trust');
     await page.waitForTimeout(6000); // the page reads the usage every five seconds
-    check(await page.isVisible('#no-records'), 'there is a usage row');
+    check(await page.isVisible('#no-records'), 'there is a receipt');
     check((await unitsOf(page, '#balance')) === before, 'the balance changed');
     return [granted];
   });
@@ -637,7 +655,7 @@ async function eurc() {
     const links = page.locator('#records a');
     const earlier = (await links.count()) ? await links.first().getAttribute('href') : null;
     check((await ask(page)) === 'answered', 'expected an answer');
-    const newest = page.locator(`#records tr:first-child a:not([href="${earlier}"])`, { hasText: 'paid' });
+    const newest = page.locator(`#records .receipt:first-child[data-state="paid"] .transaction a:not([href="${earlier}"])`);
     await newest.waitFor({ timeout: 90_000 });
     await checkPricedRow(page, 'EURC');
     await fellByTotal(page, before);
@@ -651,12 +669,6 @@ async function saysWaiting(page, answers) {
   const text = new RegExp(`^${said} to be paid together: 0\\.\\d{7} ${DOLLAR} plus one network fee$`);
   const line = answers ? page.locator('#waiting', { hasText: text }) : page.locator('#waiting');
   await line.waitFor({ state: answers ? 'visible' : 'hidden', timeout: 30_000 });
-}
-
-/** The texts of the newest usage rows, cell by cell. */
-function newestRows(page, count) {
-  const rows = page.locator(`#records tr:nth-child(-n+${count})`);
-  return rows.evaluateAll((found) => found.map((row) => [...row.cells].map((cell) => cell.textContent)));
 }
 
 async function shared() {
@@ -691,17 +703,17 @@ async function shared() {
     const paid = await newestPayment(page, 4, 'paid');
     await saysWaiting(page, 0);
 
-    const rows = await newestRows(page, 3);
-    const links = await page.locator('#records tr:nth-child(-n+3) td:last-child a')
+    const receipts = [await readReceipt(page, 1), await readReceipt(page, 2), await readReceipt(page, 3)];
+    const links = await page.locator('#records .receipt:nth-child(-n+3) .transaction a')
       .evaluateAll((found) => found.map((anchor) => anchor.href));
     check(links.length === 3 && links.every((href) => href === `${EXPLORER}/tx/${paid}`),
-      `the three rows link to ${links}`);
-    const fees = rows.map((row) => row[4]);
-    check(/^0\.\d{7}$/.test(fees[0]) && fees[1] === 'paid with the fee above' && fees[1] === fees[2],
+      `the three receipts link to ${links}`);
+    const fees = receipts.map((lines) => lines['Network fee']);
+    check(/^0\.\d{7}$/.test(fees[0]) && fees[1] === 'on the receipt above' && fees[1] === fees[2],
       `the fees say ${fees}`);
-    const total = rows.reduce((sum, row) => sum + parseUnits(row[5].split(' ')[0]), 0n);
+    const total = receipts.reduce((sum, lines) => sum + parseUnits(lines['Total paid'].split(' ')[0]), 0n);
     const [call, , , , amount] = await callIn(paid);
-    check(call === 'transfer_from' && amount === total, `Stellar moved ${amount}, the rows say ${total}`);
+    check(call === 'transfer_from' && amount === total, `Stellar moved ${amount}, the receipts say ${total}`);
     for (let tries = 0; (await unitsOf(page, '#balance')) !== before - total; tries += 1) {
       check(tries < 20, `the balance was ${before} units and should have fallen by ${total}`);
       await page.waitForTimeout(1000);

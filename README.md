@@ -40,7 +40,7 @@ On Windows, write `py`, not `python3`. The first run takes one to three minutes.
 
 ![The page with two paid answers](docs/page.png)
 
-*Testnet, 29 December 2026, 01:08 UTC. Simulated: the model's answer and DUSD, our test dollar. Real: the payments in [XLM](https://stellar.expert/explorer/testnet/tx/ed28ef978c890848d51d7efe5decc6017a8f6be289df1b77571382e57eb2b609) and [DUSD](https://stellar.expert/explorer/testnet/tx/7e1080745d2c91120c0ef16c9d949e8926701ed781d5b89c27ea9fe9e039bf59).*
+*Testnet, 29 December 2026, 14:53 UTC. Simulated: the model's answer and DUSD, our test dollar. Real: the payments in [XLM](https://stellar.expert/explorer/testnet/tx/2b948eb9ae99a275275a8f751d5f448e134e815c5e0a8781f4c37da851559d89) and [DUSD](https://stellar.expert/explorer/testnet/tx/d314762050460d7d2cca7668dccd53163ec6945171700ae8c8030ab8561f9737).*
 
 `demo.py` writes `.env` with new testnet keys. You can change:
 
@@ -118,4 +118,4 @@ A new smart account's first payment costs about 0.09 XLM whatever it carries. So
 - **For developers:** [docs/DETAILS.md](docs/DETAILS.md) with [every limit](docs/DETAILS.md#what-is-unfinished-mocked-or-manual), [AGENTS.md](AGENTS.md), [requirements/ARCHITECTURE.md](requirements/ARCHITECTURE.md).
 - **The project's record:** [status and open faults](docs/project/STATUS.md#open-faults), [decisions](docs/project/DECISIONS.md), [tests](requirements/TEST_CASES.md).
 
-[MIT licence](LICENSE)
+[MIT licence](LICENSE). The page's two fonts, Bricolage Grotesque and JetBrains Mono, are under the [SIL Open Font License](web/src/fonts).

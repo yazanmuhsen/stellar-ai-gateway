@@ -103,7 +103,14 @@ export async function createAccount(page) {
   return [created, await notice(page, 'Added 5 test dollars')];
 }
 
+/** A limit that is set is one line. Its form opens with a button. */
+export async function openLimit(page) {
+  await page.locator('#grant:visible, #change-limit:visible').first().waitFor();
+  if (!(await page.isVisible('#grant'))) await page.click('#change-limit');
+}
+
 export async function allow(page, amount) {
+  await openLimit(page);
   await page.fill('#grant-amount', amount);
   await page.click('#grant button:not([type])');
   await page.fill('#grant-amount', '9.99'); // too late to count, and the page must not say it
@@ -121,7 +128,7 @@ export async function saysOtherBudget(page, isSaid = true) {
   await page.locator('#other-budget').waitFor({ state, timeout: 60_000 });
 }
 
-/** Ask. Returns "answered", or the gateway's error code once the page shows its message. */
+/** Ask. Returns "answered", or the gateway's error code once the page explains it. */
 export async function ask(page) {
   const replied = page.waitForResponse('**/v1/chat/completions', { timeout: 60_000 });
   await page.click('#ask button');
@@ -131,19 +138,45 @@ export async function ask(page) {
     return 'answered';
   }
   const { error } = await reply.json();
-  await notice(page, error.message);
+  const refusal = page.locator(`#notice.problem[data-code="${error.code}"]`);
+  await refusal.waitFor();
+  check(await refusal.locator('.next button').count(), 'the refusal offers no next step');
   // The page removes the answer to the question before. Under a refusal it would mislead.
   check(!(await page.isVisible('#answer')), 'an earlier answer stays under the refusal');
   return error.code;
 }
 
-/** Wait until there are `rows` usage rows and the newest has this state. Returns its payment. */
-export async function newestPayment(page, rows, state) {
-  const table = `#records:has(tr:nth-child(${rows})):not(:has(tr:nth-child(${rows + 1})))`;
-  const cell = page.locator(`${table} tr:first-child td:last-child`, { hasText: state });
-  await cell.waitFor({ timeout: 90_000 });
+/** Ask without the form, which the page shows only once there is a limit. Returns the error code. */
+export function askGateway(page) {
+  return page.evaluate(async () => {
+    const { token } = JSON.parse(sessionStorage.getItem('gateway-session'));
+    const reply = await fetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'demo-model', messages: [{ role: 'user', content: 'Hello' }] }),
+    });
+    return (await reply.json()).error?.code;
+  });
+}
+
+/**
+ * Wait until there are `count` receipts and the newest has this state. "waits" is an answer that
+ * waits for others. Returns its payment.
+ */
+export async function newestPayment(page, count, state) {
+  const records = `#records:has(.receipt:nth-child(${count})):not(:has(.receipt:nth-child(${count + 1})))`;
+  const newest = page.locator(`${records} .receipt:first-child[data-state="${state === 'waits' ? 'answered' : state}"]`);
+  await newest.waitFor({ timeout: 90_000 });
+  if (state === 'waits') await newest.locator('.state', { hasText: 'Waits to be paid together' }).waitFor();
   if (state !== 'paid') return undefined;
-  return (await cell.locator('a').getAttribute('href')).split('/').at(-1);
+  return (await newest.locator('.transaction a').getAttribute('href')).split('/').at(-1);
+}
+
+/** The lines of a receipt by name, such as { 'AI cost': '0.0000227' }. The newest is 1. */
+export function readReceipt(page, place = 1) {
+  return page.locator(`#records .receipt:nth-child(${place}) .line`).evaluateAll((lines) => (
+    Object.fromEntries(lines.map((line) => [...line.children].map((part) => part.textContent)))
+  ));
 }
 
 /** What the page keeps about the smart account of the only wallet in this browser. */

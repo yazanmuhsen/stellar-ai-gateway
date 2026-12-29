@@ -159,9 +159,9 @@ How many answers a small permission gives depends on the wallet's fee credit, be
 
 The dollar asks no feed. Its network fee is always converted with the fixed XLM price in `config/prices.json`, as before Layer 3. This is built in `a3eea5b`. At the tested commit `4952b6e` the dollar's fee used the feed's XLM price when that was fresh: the tester showed that a wrong price at that one feed then set the fee unchecked, and that a slow feed cost each dollar request 2 seconds. For EURC and XLM, the gateway asks for prices through a separate client with a limit of 2 seconds.
 
-![The page with one row paid in XLM and one in DUSD](page.png)
+![The page with one receipt in DUSD and one in XLM](page.png)
 
-*Stellar testnet, 29 December 2026, 01:08 UTC, as `python3 demo.py --serve` shows the page on port 8000, taken by `tests/browser` (suite `assets`) in Google Chrome. Simulated: the model's answer, which is fixed text, and DUSD, our test dollar; the wallet is a throwaway one that the page made. Real testnet transactions: the payments of [0.0025857 XLM](https://stellar.expert/explorer/testnet/tx/ed28ef978c890848d51d7efe5decc6017a8f6be289df1b77571382e57eb2b609) and [0.0003075 DUSD](https://stellar.expert/explorer/testnet/tx/7e1080745d2c91120c0ef16c9d949e8926701ed781d5b89c27ea9fe9e039bf59), both read from Stellar's RPC server at 01:09 UTC. The row in XLM shows the price used and its time.*
+*Stellar testnet, 29 December 2026, 14:53 UTC, as `python3 demo.py --serve` shows the top of the page on port 8000, taken by `tests/browser` (suite `assets`) in Chromium. Simulated: the model's answer, which is fixed text, and DUSD, our test dollar; the wallet is a throwaway one that the page made. Real testnet transactions: the payments of [0.0025888 XLM](https://stellar.expert/explorer/testnet/tx/2b948eb9ae99a275275a8f751d5f448e134e815c5e0a8781f4c37da851559d89) and [0.0003075 DUSD](https://stellar.expert/explorer/testnet/tx/d314762050460d7d2cca7668dccd53163ec6945171700ae8c8030ab8561f9737), both read from Stellar's RPC server at 14:54 UTC. The receipt in XLM, when opened, shows the price used and its time.*
 
 | | Allowance | Smart account |
 |---|---|---|
@@ -192,7 +192,7 @@ By default every answer has its own payment. With `ANSWERS_PER_PAYMENT` above 1 
 
 In dollars that second check never passes, because the payment lowers your limit and balance by what waits plus a fee. So the request is refused right after a payment, and the refusal, true in its numbers, does not mention that payment. In XLM and EURC it can pass, because the first check counts what waits with 5% added and the payment does not. [DECISIONS.md](project/DECISIONS.md#after-the-independent-test-of-the-shared-payment) has a run on testnet.
 
-The payment is the sum of the answers' AI costs and one network fee. In the usage rows, each answer keeps its AI cost, the rows of one payment share its transaction, and the fee and the fee credit stand on the newest row. `GET /v1/usage` has `waiting`: the AI costs that wait in the chosen asset, or null. The page says, for example, "3 answers wait to be paid together: … plus one network fee", shows such a row as "waits", and writes "paid with the fee above" in the rows that share a payment with a newer one. If the payment fails, all its answers stay unpaid, and the wallet gets no more answers until they are paid: "5 earlier answers wait to be paid: …". The hash is saved on all rows before the payment is sent, so no answer is charged twice.
+The payment is the sum of the answers' AI costs and one network fee. In the usage rows, each answer keeps its AI cost, the rows of one payment share its transaction, and the fee and the fee credit stand on the newest row. `GET /v1/usage` has `waiting`: the AI costs that wait in the chosen asset, or null. The page says, for example, "3 answers wait to be paid together: … plus one network fee", shows such a receipt as "Waits to be paid together", and writes "on the receipt above" as the network fee of the receipts that share a payment with a newer one. If the payment fails, all its answers stay unpaid, and the wallet gets no more answers until they are paid: "5 earlier answers wait to be paid: …". The hash is saved on all rows before the payment is sent, so no answer is charged twice.
 
 What an operator and a user meet with more than one answer per payment:
 
@@ -203,7 +203,7 @@ What an operator and a user meet with more than one answer per payment:
 - **`waiting` and `unpaid` in `/v1/usage` are AI costs without the network fee.** The payment takes them plus one fee, as the refusal says. In XLM and EURC `waiting`, and so the page's line, is the plain sum, without the 5% that the check before a request counts for each answer, and the payment prices each answer again: what is taken can differ from the line. With the default, an answer shows under `waiting` for the moment before its payment is sent.
 - **The fee credit belongs to the wallet,** in each asset, also across smart accounts and across both payment methods: a new smart account of the same wallet uses the credit that the old one earned, and a payment by allowance uses the credit that a smart account's payment left. The same user gets it.
 - **On the page, the line that answers wait can be out of date.** After **Remove access** or **Cancel permission** while answers wait, the page says "Cancelled" and still shows the line that they wait, until the timer has tried their payment: up to `PAY_AFTER_SECONDS`, 60 by default.
-- **After a failed payment for several answers the page says only "unpaid" on their rows,** with no network fee. The sum owed, and that a fee is added, is shown only by the refusal of the next request and by `/v1/usage`.
+- **After a failed payment for several answers the page says only "Not paid yet" on their receipts,** with no network fee. The sum owed, and that a fee is added, is shown only by the refusal of the next request and by `/v1/usage`.
 
 `python3 demo.py --shared-payment` shows it with five answers. What it saves is measured under [what a request costs](#what-a-request-costs). What it costs in trust: a wallet can owe that many answers in each asset, not one. The reasons are in [DECISIONS.md](project/DECISIONS.md#one-payment-for-several-answers).
 
@@ -365,7 +365,8 @@ How to read it:
 - **It is for one computer, not for the open internet.** There are no rate limits, and only one gateway runs in a folder.
 - **The sign-in message names no site.** It holds the address, the network, a random number and an expiry, so a wallet cannot tell which site asks: it is for local use.
 - **`/auth/challenge` and `/demo/fund` have no rate limit.** The limit of `/demo/fund` is per address: a new address is funded again, and an address that holds just under 5 DUSD gets 5 more, so it can hold just under 10 DUSD.
-- **The page still shows "Get 5 test dollars" to a wallet that holds 5 DUSD.** A press then shows the refusal's sentence.
+- **"Used" and "Limit" on the page come from this browser,** which remembers the limit that was set in it. The gateway reports only what is left. In another browser the page shows a dash for both.
+- **The page cannot name the highest cost of a question before it is sent.** The gateway names it only when it refuses.
 - **The gateway is one process.** It keeps a lock and the places for waiting requests of each wallet in memory and never removes them, so both tables grow with every new wallet until the next start.
 - **Without an AI key only `demo-model` answers,** and its text is simulated. A real model needs [your own key](#switch-to-real-models-and-circles-usdc).
 - **`stream` set to true, `temperature` and tools are refused** with 400, like every field outside the [limits of the API](#use-it-from-your-code).

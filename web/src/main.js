@@ -5,6 +5,7 @@ import { GatewayUnreachable, call } from './gateway.js';
 import { Meter, savedLimit, saveLimit, shortAmount, still } from './meter.js';
 import * as allowance from './permission/allowance.js';
 import { receipt } from './receipts.js';
+import { SESSION_ENDED, explainRefusal, explainUnpaid } from './refusals.js';
 import {
   PartlyDone, Stellar, formatUnits, parseUnits, shortAddress, unconfirmed,
 } from './stellar.js';
@@ -65,10 +66,11 @@ const STAGES = {
  * Say what a step did. `happened` explains it in one or two sentences, for who wants to know, and
  * has the link to the transaction.
  */
-function notify(message, { problem = false, txHash, more, happened } = {}) {
+function notify(message, { problem = false, txHash, more, happened, code = '' } = {}) {
   const notice = $('notice');
   notice.hidden = false;
   notice.classList.toggle('problem', problem);
+  notice.dataset.code = code;
   const said = document.createElement('p');
   said.textContent = message;
   notice.replaceChildren(said);
@@ -85,6 +87,62 @@ function notify(message, { problem = false, txHash, more, happened } = {}) {
     said.append(' ', more);
   }
   notice.scrollIntoView({ block: 'nearest', behavior: still.matches ? 'auto' : 'smooth' });
+}
+
+// What a refusal can offer to do next. Each one leads to a step that is on the page anyway.
+const NEXT_STEPS = {
+  limit: ['Set your limit', () => {
+    openLimit(true);
+    $('limit').scrollIntoView({ block: 'start' });
+    $('grant-amount').focus({ preventScroll: true });
+    $('grant-amount').select();
+  }],
+  funds: ['Get 5 test dollars', () => $('get-funds').click()],
+  question: ['Change the question', () => $('question').focus()],
+  model: ['Choose a model', () => $('model').focus()],
+  again: ['Ask again', () => $('ask').requestSubmit()],
+  dollars: ['Pay in dollars', () => {
+    $('pay-in').value = config.assets[0].code;
+    $('pay-in').dispatchEvent(new Event('change'));
+  }],
+};
+
+/** A refusal: what happened, why, and buttons for what to do next. */
+function sayRefused({ title, text, tag, actions }, code) {
+  notify(title, { problem: true, code });
+  const notice = $('notice');
+  if (tag) {
+    const label = document.createElement('span');
+    label.className = 'tag';
+    label.textContent = tag;
+    notice.prepend(label);
+  }
+  if (text) {
+    const explained = document.createElement('p');
+    explained.textContent = text;
+    notice.append(explained);
+  }
+  const row = document.createElement('div');
+  row.className = 'next';
+  row.append(...actions.map((action) => {
+    const [name, act] = NEXT_STEPS[action];
+    const button = document.createElement('button');
+    Object.assign(button, { type: 'button', textContent: name });
+    button.addEventListener('click', act);
+    return button;
+  }));
+  if (actions.length > 0) notice.append(row);
+  notice.scrollIntoView({ block: 'nearest', behavior: still.matches ? 'auto' : 'smooth' });
+}
+
+/** What this browser knows and the gateway's refusal does not say. */
+function knownHere() {
+  return {
+    asset: asset.code,
+    isDaily: usesSmartAccount(),
+    limit: savedLimit(session.wallet.address, asset.code),
+    canGetFunds: config.demo_mode && !usesSmartAccount() && isDollar(),
+  };
 }
 
 /** Beside the step it is about. Moving it only when needed keeps what a screen reader follows. */
@@ -167,12 +225,12 @@ function startSession(newSession) {
 function showSnippet() {
   const client = [
     'client = OpenAI(',
-    `    base_url="${location.origin}/v1",`,
-    '    api_key="sgw_...",  # your key',
+    changed(`    base_url="${location.origin}/v1",`),
+    changed('    api_key="sgw_...",  # your key'),
     ...(isDollar() ? [] : [`    default_headers={"X-Payment-Asset": "${asset.code}"},`]),
     ')',
   ];
-  $('snippet').textContent = [
+  const lines = [
     'from openai import OpenAI',
     '',
     ...client,
@@ -181,6 +239,29 @@ function showSnippet() {
     '    messages=[{"role": "user", "content": "Hello"}],',
     ')',
     'print(reply.choices[0].message.content)',
+  ];
+  $('snippet').replaceChildren(...lines.flatMap((line) => [line, '\n']).slice(0, -1));
+  $('asset-header').hidden = isDollar();
+  showCommands();
+}
+
+/** One of the two lines that differ from a program for OpenAI. */
+function changed(line) {
+  const mark = document.createElement('mark');
+  mark.textContent = line.trimStart();
+  const whole = document.createElement('span');
+  whole.append(line.slice(0, line.length - mark.textContent.length), mark);
+  return whole;
+}
+
+/** The command of docs/DETAILS.md that cancels without this page, with the addresses filled in. */
+function showCommands() {
+  $('approve-command').textContent = [
+    `stellar contract invoke --id ${asset.contract} \\`,
+    '  --source-account mywallet --network testnet -- \\',
+    `  approve --from ${session.wallet.address} \\`,
+    `  --spender ${config.gateway_address} \\`,
+    '  --amount 0 --live_until_ledger 0',
   ].join('\n');
 }
 
@@ -210,7 +291,9 @@ async function getTestFunds(wallet) {
   }
   notify('Sending 5 test dollars (3 of 3).');
   const { tx_hash: txHash } = await call('/demo/fund', { body: { address: wallet.address } });
-  notify('Added 5 test dollars.', { txHash });
+  notify('Added 5 test dollars.', {
+    txHash, happened: 'The gateway sent you 5 of its own test dollars. They have no value.',
+  });
 }
 
 // The smart account (Layer 2 only)
@@ -237,10 +320,11 @@ function showSmartAccount() {
   if (saved) showAddress('account-address', saved.account);
 }
 
-/** Not if it is there already: somebody may be selecting it to copy it. */
+/** Shortened. The whole address is in the link, in its title, and in "Copy address". */
 function showAddress(id, account) {
-  if ($(id).textContent === account) return;
-  $(id).replaceChildren(link(`${EXPLORER}/contract/${account}`, account));
+  if ($(id).title === account) return;
+  $(id).title = account;
+  $(id).replaceChildren(link(`${EXPLORER}/contract/${account}`, shortAddress(account)));
 }
 
 /** Is the gateway linked to a smart account that this browser does not have? */
@@ -257,12 +341,14 @@ function accessElsewhere() {
 }
 
 /** Without the gateway, its access can still be removed for accounts made in this browser. */
-async function offerRemoval(error) {
+async function offerRemoval() {
   permission = await PERMISSION_MODULES.smart_account();
   listSavedAccounts();
   if ($('saved-accounts').length === 0) {
     if (location.hostname === '127.0.0.1') return askForLocalhost();
-    throw error;
+    notify('Our gateway is offline, so you cannot sign in now. This page goes on by itself when the gateway is back.', { problem: true });
+    setInterval(() => call('/config').then(() => location.reload(), () => {}), REFRESH_MS);
+    return;
   }
   showTextsFor('smart_account');
   $('gateway-gone').hidden = false;
@@ -296,13 +382,21 @@ async function refresh() {
     if (session === current) showUsage(usage);
   } catch (error) {
     if (session !== current) return;
-    if (error.status === 401) return signOut(error.message);
+    if (error.status === 401) return signOut(SESSION_ENDED);
     // Old numbers stay visible but faded, so they are not mistaken for current ones.
     $('meter').classList.add('stale');
+    if (error instanceof GatewayUnreachable) return showOffline(true);
     // Beside the numbers, not in the notice: there it would cover the result of a step.
     $('refresh-problem').textContent = error.message;
     $('refresh-problem').hidden = false;
   }
+}
+
+/** Cancelling still works then, so the page points there, and shows the command that needs no page. */
+function showOffline(isOffline) {
+  if ($('offline').hidden !== isOffline) return;
+  $('offline').hidden = !isOffline;
+  if (isOffline) $('cancel-command').open = true;
 }
 
 /**
@@ -323,6 +417,7 @@ async function lookForOtherBudget() {
 
 function showUsage(usage) {
   $('meter').classList.remove('stale');
+  showOffline(false);
   $('refresh-problem').hidden = true;
   showMeter(usage);
   $('linked-elsewhere').hidden = !isElsewhere(usage);
@@ -345,6 +440,8 @@ function showMeter(usage) {
   $('used').textContent = isKnown ? shortAmount(formatUnits(BigInt(units) - left)) : '–';
   $('granted').textContent = isKnown ? shortAmount(formatUnits(BigInt(units))) : '–';
   // Offered when a wallet runs low. The gateway refuses if it holds five or more.
+  $('add-test-money').hidden = !config.demo_mode || parseUnits(usage.balance) >= parseUnits('1');
+  $('ask-for-money').hidden = config.demo_mode && $('add-test-money').hidden;
   $('get-funds').hidden = !config.demo_mode || usesSmartAccount() || !isDollar()
     || parseUnits(usage.balance) >= parseUnits('1');
   meter.show(usage.cap_remaining, isKnown ? Number(units) : null);
@@ -410,7 +507,7 @@ function followPayment(records) {
     if (question.stage === 'unpaid') return;
     setStage('unpaid');
     placeNotice('ask-notice');
-    notify('This answer is not paid yet. Check your limit and your balance. It is collected first, before your next question.', { problem: true });
+    sayRefused(explainUnpaid(record), 'unpaid');
   } else if (waits(record)) {
     setStage('waiting');
   } else {
@@ -481,11 +578,12 @@ function showSteps() {
     else item.removeAttribute('aria-current');
   }
   $('limit').dataset.state = hasLimit ? 'done' : now === 'limit' ? 'now' : 'later';
-  $('ask-step').dataset.state = hasLimit || usage?.records.length ? 'now' : 'later';
+  $('ask-step').dataset.state = hasLimit || usage?.records.length || question ? 'now' : 'later';
+  $('account-step').dataset.state = hasLimit ? 'done' : 'now';
   $('limit-name').textContent = hasLimit ? 'Your limit' : 'Set your limit';
   $('limit-set').hidden = !hasLimit;
   $('meter').dataset.state = hasLimit ? 'on' : 'off';
-  for (const id of ['cancel-step', 'code-step']) $(id).dataset.state = session ? 'now' : 'later';
+  for (const id of ['cancel-step', 'code-step', 'proof-step']) $(id).dataset.state = session ? 'now' : 'later';
   $('cancel').disabled ||= !session;
   if (session && !$('cancel').hasAttribute('aria-busy')) $('cancel').disabled = false;
 }
@@ -616,7 +714,10 @@ onAction('create-account', 'click', async () => {
   try {
     const txHash = await permission.createAccount({ stellar, wallet: session.wallet, say: notify });
     showSmartAccount();
-    notify('Your smart account is ready. Next, add money to it.', { txHash });
+    notify('Your smart account is ready. Next, add money to it.', {
+      txHash,
+      happened: 'Stellar made an account that only your passkey controls. The gateway has no access to it yet.',
+    });
   } catch (error) {
     throw nothingDone('No smart account was created.', error, session.wallet);
   }
@@ -625,7 +726,9 @@ onAction('create-account', 'click', async () => {
 onAction('add-test-money', 'click', async () => {
   notify('Sending 5 test dollars to your smart account.');
   const { tx_hash: txHash } = await call('/demo/fund', { body: { address: savedAccount().account } });
-  notify('Added 5 test dollars. Next, set a daily budget.', { txHash });
+  notify('Added 5 test dollars. Next, set a daily budget.', {
+    txHash, happened: 'The gateway sent 5 of its own test dollars to your smart account. They have no value.',
+  });
 });
 
 onAction('add-money', 'submit', async () => {
@@ -633,7 +736,9 @@ onAction('add-money', 'submit', async () => {
   if (units === 0n) throw new Error('Enter an amount above zero.');
   notify('Waiting for your wallet and for Stellar.');
   const txHash = await stellar.transfer(session.wallet, savedAccount().account, units);
-  notify('Moved to your smart account. Next, set a daily budget.', { txHash });
+  notify('Moved to your smart account. Next, set a daily budget.', {
+    txHash, happened: 'Your wallet sent the money to your smart account. The gateway still cannot touch it.',
+  });
 });
 
 onAction('remove-access', 'submit', async () => {
@@ -667,6 +772,7 @@ onAction('grant', 'submit', async () => {
     saveLimit(address, code, { units: units.toString(), until: Date.now() + days * DAY_MS });
     openLimit(false);
     hasSeenPaid = false;
+    if (question?.stage === 'refused') $('stages').hidden = true;
     const period = usesSmartAccount() ? ' in any 24 hours' : '';
     notify(`Allowed up to ${shortAmount(amount)} ${code}${period}.${elsewhere}`, {
       txHash,
@@ -686,6 +792,10 @@ async function removeAccess(network, wallet) {
   try {
     const { result, ...details } = await permission.cancel({ stellar: network, wallet, say: notify });
     if (!details.problem) $('other-budget').hidden = true; // it found and removed them all
+    if (details.txHash) {
+      if (cancelled) saveLimit(wallet.address, cancelled, { cancelled: true });
+      details.happened = 'You told Stellar that the gateway may take nothing more. This went from your browser straight to Stellar, not through the gateway.';
+    }
     const said = await sayCancelled(result, cancelled, wallet.address);
     notify(`${said}${accessElsewhere()}`, details);
   } catch (error) {
@@ -729,7 +839,15 @@ onAction('ask', 'submit', async () => {
       else if (error.code === 'provider_error') setStage('noAnswer');
       else $('stages').hidden = true;
     }
-    throw error;
+    if (error.status === 401) return signOut(SESSION_ENDED);
+    if (error instanceof GatewayUnreachable) {
+      return sayRefused({
+        title: 'No answer: our gateway is offline.',
+        text: 'Your question is still in the box. Ask again when the gateway is back.',
+        actions: ['again'],
+      }, 'offline');
+    }
+    return sayRefused(explainRefusal(error, knownHere()), error.code);
   }
   question.id = reply.id;
   if (!$('stages').hidden) setStage('charging');
@@ -762,16 +880,35 @@ $('model').addEventListener('change', () => {
   if (session) showSnippet();
 });
 
+/** The asset is chosen in the same form as the limit. */
+function limitChange() {
+  return config.assets.length > 1 ? 'Change limit or currency' : 'Change limit';
+}
+
 function openLimit(isOpen) {
   $('limit').classList.toggle('open', isOpen);
   $('change-limit').setAttribute('aria-expanded', isOpen);
-  $('change-limit').textContent = isOpen ? 'Close' : 'Change limit';
+  $('change-limit').textContent = isOpen ? 'Close' : limitChange();
 }
 $('change-limit').addEventListener('click', () => openLimit(!$('limit').classList.contains('open')));
 
 onAction('copy-address', 'click', async () => {
   await navigator.clipboard.writeText(session.wallet.address);
   notify('Copied the address of your wallet.');
+});
+
+for (const button of document.querySelectorAll('[data-copies]')) {
+  button.addEventListener('click', async () => {
+    await navigator.clipboard.writeText($(button.dataset.copies).textContent);
+    const { textContent: name } = button.firstChild;
+    button.firstChild.textContent = 'Copied';
+    setTimeout(() => { button.firstChild.textContent = name; }, 1500);
+  });
+}
+
+onAction('copy-account', 'click', async () => {
+  await navigator.clipboard.writeText(savedAccount().account);
+  notify('Copied the address of your smart account.');
 });
 
 onAction('copy-token', 'click', async () => {
@@ -793,7 +930,7 @@ async function start() {
   try {
     config = await call('/config');
   } catch (error) {
-    if (error instanceof GatewayUnreachable) return offerRemoval(error);
+    if (error instanceof GatewayUnreachable) return offerRemoval();
     throw error;
   }
   showTextsFor(config.payment_method);
@@ -802,6 +939,7 @@ async function start() {
   $('pay-in').replaceChildren(...config.assets.map(({ code }) => new Option(code)));
   $('pay-in-label').hidden = config.assets.length === 1;
   await chooseAsset();
+  openLimit(false);
   $('connect-throwaway').hidden = !config.demo_mode;
   $('throwaway-note').hidden = !config.demo_mode;
   $('add-test-money').hidden = !config.demo_mode;

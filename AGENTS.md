@@ -20,7 +20,7 @@ You need Python 3.11 or later, Node.js 22.12 or later and an internet connection
 |---|---|
 | `PAGE` | The gateway's address, if its `PORT` is not 8000 |
 | `WALLET` | For the suite `eurc`: a file `{"address", "secret"}` of a testnet wallet that holds EURC and allows the gateway some. It holds a key, so keep it in `data/` |
-| `SCREENSHOT` | A file for a picture of the page with rows in two assets, taken by the suite `assets` |
+| `SCREENSHOT` | A file for a picture of the page with receipts in two assets, taken by the suite `assets` |
 | `CHROME`, `CHROME_FLAGS` | The browser's path, and extra flags separated by spaces |
 
 `PRICE_MAX_AGE_SECONDS` in `.env` (900, from 1 to 3600) is the oldest price of EURC or XLM that the gateway charges with. The suite `stale-price` needs it at 1.

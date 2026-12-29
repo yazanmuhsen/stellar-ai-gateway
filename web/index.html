@@ -19,7 +19,7 @@
           <button id="sign-out" class="link">Sign out</button>
         </div>
       </header>
-      <div class="opening">
+      <div class="opening" role="region" aria-label="PerAnswer">
         <h1>
           <span class="line-up"><span>Ask first. Pay after<b class="coin">.</b></span></span>
           <span class="line-up small-line"><span>Stellar enforces your limit.</span></span>
@@ -58,6 +58,11 @@
       <div class="panel light">
         <div class="desk">
           <div class="work">
+            <section id="offline" class="offline" role="status" hidden>
+              <h2>Our gateway is offline.</h2>
+              <p>You cannot ask now, and the numbers may be old. You can still cancel: that goes straight to Stellar. This page looks for the gateway every few seconds.</p>
+              <a class="pill" href="#cancel-step">Go to cancel</a>
+            </section>
             <div id="notice-place"></div>
             <!-- data-method: shown only with that PAYMENT_METHOD. -->
             <section id="account-step" class="step" data-method="smart_account" hidden>
@@ -72,8 +77,9 @@
             <button id="create-account">Create smart account<i class="go" aria-hidden="true"></i></button>
           </div>
           <div id="has-account" hidden>
-            <p>The smart account of this browser: <code id="account-address"></code></p>
-            <p>Add money to it. <span id="before-budget">The gateway can take only what you allow in the next step.</span></p>
+            <p>Your passkey controls it: <code id="account-address"></code>
+              <button id="copy-account" type="button" class="link">Copy<span class="unseen"> address of the smart account</span></button></p>
+            <p id="ask-for-money">Add money to it. <span id="before-budget">The gateway can take only what you allow in the next step.</span></p>
             <button id="add-test-money" class="secondary" hidden>Add 5 test dollars</button>
             <form id="add-money" autocomplete="off" hidden>
               <label>Amount <input id="add-amount" inputmode="decimal" value="1.00" required /></label>
@@ -119,7 +125,7 @@
         </section>
             <section id="ask-step" class="step">
           <h2>Ask</h2>
-          <p class="later">Get the answer first. Its cost comes off your limit afterwards.</p>
+          <p class="later">Connect and set a limit first. Then you get the answer, and pay for it afterwards.</p>
           <div class="body">
             <form id="ask" autocomplete="off">
               <label class="wide"><span class="unseen">Your question</span>
@@ -188,13 +194,49 @@
             <span data-method="smart_account" hidden>Remove access</span>
             <i class="go" aria-hidden="true"></i>
           </button>
+          <details id="cancel-command">
+            <summary>Cancel without this page</summary>
+            <div data-method="allowance">
+              <p>Run this with the Stellar CLI, with your wallet added to it as <code>mywallet</code>. It uses none of our code.</p>
+              <pre tabindex="0" aria-label="Command that cancels"><code id="approve-command"></code></pre>
+              <button type="button" class="secondary plain" data-copies="approve-command">Copy command</button>
+            </div>
+            <div data-method="smart_account" hidden>
+              <p>A passkey works only at the address where you made it. If the gateway is stopped, serve this page from the project folder, open it here in this browser, and press "Remove access".</p>
+              <pre tabindex="0" aria-label="Command that serves this page"><code id="serve-command">python3 -m http.server 8000 --bind 127.0.0.1 --directory web/dist</code></pre>
+              <button type="button" class="secondary plain" data-copies="serve-command">Copy command</button>
+            </div>
+          </details>
         </section>
         <section id="code-step" class="step">
           <h2>Use it in your code</h2>
           <p class="later">Any program that uses OpenAI's library can pay this way.</p>
-          <p>Text questions work through OpenAI's library. Change two things: the address and the key.</p>
+          <p>Text questions work through OpenAI's library. Change two things: the address and the key. <span id="asset-header" hidden>To pay in another asset than dollars, name it in a header too.</span></p>
           <pre tabindex="0" aria-label="Python sample"><code id="snippet"></code></pre>
-          <button id="copy-token" class="secondary">Copy your key<i class="go" aria-hidden="true"></i></button>
+          <div class="pair">
+            <button type="button" class="secondary plain" data-copies="snippet">Copy code</button>
+            <button id="copy-token" class="secondary plain">Copy your key</button>
+          </div>
+        </section>
+        <section id="proof-step" class="step">
+          <h2>See the limit hold</h2>
+          <p class="later">Try to take more than a limit allows, and watch Stellar refuse.</p>
+          <p>This check skips our own rules and sends Stellar a payment one unit above the limit. It uses a test customer, not your wallet. Stop the gateway with Ctrl+C, then run these in the project folder. Stop the first one with Ctrl+C before you run the next.</p>
+          <div class="proof" data-method="allowance">
+            <pre tabindex="0" aria-label="Commands of the check"><code id="proof-1">python3 demo.py --keep-grant
+python3 demo.py --prove-cap</code></pre>
+            <p class="expected"><span class="tag">Stellar refuses</span> <code>error 9 (not enough allowance)</code></p>
+            <button type="button" class="secondary plain" data-copies="proof-1">Copy commands</button>
+          </div>
+          <div class="proof" data-method="smart_account" hidden>
+            <pre tabindex="0" aria-label="Commands of the check"><code id="proof-2">python3 demo.py --smart-account --keep-grant
+python3 demo.py --smart-account --prove-cap
+python3 demo.py --smart-account --prove-recipient</code></pre>
+            <p class="expected"><span class="tag">Stellar refuses</span> <code>error 3221 (spending limit exceeded)</code></p>
+            <p class="expected"><span class="tag">Stellar refuses</span> <code>error 3245 (recipient not allowed)</code></p>
+            <p>The last command tries to pay an address other than ours, within the budget.</p>
+            <button type="button" class="secondary plain" data-copies="proof-2">Copy commands</button>
+          </div>
         </section>
       </div>
     </main>
