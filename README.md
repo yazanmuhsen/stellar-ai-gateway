@@ -33,8 +33,9 @@ python3 demo.py
 |---|---|
 | `python3 demo.py` | An allowance, paid in dollars and XLM |
 | `python3 demo.py --smart-account` | A smart account with a daily budget |
+| `python3 demo.py --runaway-agent` | An agent that asks without end, stopped by its daily budget |
 | `python3 demo.py --shared-payment` | Five answers in one payment |
-| `python3 demo.py --test` | The 456 automated tests |
+| `python3 demo.py --test` | The 459 automated tests |
 
 On Windows, write `py`, not `python3`. The first run takes one to three minutes. In the first command a simulated customer signs in, sets a limit, asks two questions, pays for a third in XLM, cancels and is refused. The page stays at <http://localhost:8000> until Ctrl+C. Stop one demo before starting another.
 

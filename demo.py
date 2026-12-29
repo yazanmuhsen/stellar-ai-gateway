@@ -4,6 +4,7 @@
     python3 demo.py --serve            only set up and serve
     python3 demo.py --keep-grant       demonstration without the cancel at the end
     python3 demo.py --shared-payment   demonstration of one payment for five answers
+    python3 demo.py --runaway-agent    an agent that asks without end, stopped by a daily budget
     python3 demo.py --cancel           cancel the simulated customer's permissions
     python3 demo.py --prove-cap        show that Stellar refuses a payment above the cap
     python3 demo.py --prove-recipient  show that Stellar refuses a payment to another address
@@ -19,6 +20,8 @@ daily budget. Without it, PAYMENT_METHOD in .env decides. --prove-recipient exis
 The demonstrations without --shared-payment start the gateway with one answer per payment, whatever
 .env says, because they show each answer paid at once. With --serve alone, ANSWERS_PER_PAYMENT in
 .env decides.
+
+--runaway-agent always uses a smart account, because only that has a daily budget.
 
 Uses only Python's standard library, because it runs before anything is installed.
 """
@@ -57,13 +60,15 @@ SINGLE_ANSWER = "1"  # what the other demonstrations show: every answer paid at 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Pay-as-you-go AI gateway on Stellar testnet")
     choice = parser.add_mutually_exclusive_group()
-    for name in ("serve", "keep-grant", "cancel", "test"):
+    for name in ("serve", "keep-grant", "runaway-agent", "cancel", "test"):
         choice.add_argument(f"--{name}", action="store_true")
     for name in ("cap", "recipient", "cancelled"):
         choice.add_argument(f"--prove-{name}", action="store_true")
     parser.add_argument("--smart-account", action="store_true", help="use Layer 2")
     parser.add_argument("--shared-payment", action="store_true", help="five answers per payment")
     options = parser.parse_args()
+    if options.runaway_agent and options.shared_payment:
+        parser.error("--runaway-agent shows each answer paid at once: leave out --shared-payment")
 
     if sys.version_info < MINIMUM_PYTHON:
         sys.exit(
@@ -90,7 +95,9 @@ def main() -> None:
         require_free_port(settings.port)
     install_python_packages()
 
-    smart_account = options.smart_account or settings.payment_method == "smart_account"
+    smart_account = (
+        options.smart_account or options.runaway_agent or settings.payment_method == "smart_account"
+    )
     customer = "customer.smart_account" if smart_account else "customer.simulated"
     prover = "tools.prove_smart_account" if smart_account else "tools.prove"
     if options.cancel:
@@ -125,6 +132,8 @@ def main() -> None:
         gateway_options += ["--answers-per-payment", SINGLE_ANSWER]
     if demo and options.keep_grant:
         demo.append("--keep-grant")
+    if demo and options.runaway_agent:
+        demo.append("--runaway-agent")
     serve(settings.port, gateway_options, demo)
 
 

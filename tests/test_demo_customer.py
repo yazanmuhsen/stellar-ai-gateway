@@ -11,6 +11,7 @@ from stellar_sdk import Keypair, scval
 from stellar_sdk.soroban_rpc import GetTransactionStatus
 
 import customer.simulated
+import customer.smart_account
 from gateway.rates import OracleRates
 from tests.fake_rpc import GATEWAY_KEY, LATEST_LEDGER, NOW, PASSPHRASE, TOKEN, FakeFeeds
 from tests.test_assets import ONE_XLM, PUBLISHED, XLM_CONTRACT, make_stale
@@ -226,3 +227,33 @@ def test_the_shared_demonstration_refuses_a_gateway_that_pays_each_answer(demo):
     with pytest.raises(SystemExit, match="needs a gateway that pays for 5 answers at once"):
         customer.simulated.run_shared_demo(ADDRESS, keep_grant=False)
     assert demo.paid_assets() == []
+
+
+# python3 demo.py --runaway-agent
+
+
+@pytest.fixture
+def runaway(demo, monkeypatch):
+    """The test gateway, and a token of the customer, whose permission a test sets."""
+    monkeypatch.setattr(customer.smart_account, "openai_client", demo.openai_client)
+    _, _, token = customer.simulated.sign_in_and_allow(ADDRESS)
+    return demo, token
+
+
+def test_the_budget_stops_an_agent_that_asks_without_end(runaway, capsys):
+    demo, token = runaway
+    demo.gateway.payment.cap = 200_000
+    customer.smart_account.let_agent_run(ADDRESS, token, "DUSD", step=6)
+    said = capsys.readouterr().out
+    records = demo.gateway.store.recent_records(demo.customer_address())
+    assert len(records) > 1 and {record.state for record in records} == {"paid"}
+    assert said.count("   Answer ") == len(records)
+    assert f"7. The agent was stopped after {len(records)} answers: Your remaining cap" in said
+    assert "It tried three more times" in said
+    assert sum(demo.gateway.payment.payments.values()) <= 200_000
+
+
+def test_an_agent_that_nothing_stops_ends_the_demonstration(runaway, monkeypatch):
+    monkeypatch.setattr(customer.smart_account, "RUNAWAY_MOST_ANSWERS", 2)
+    with pytest.raises(SystemExit, match="Nothing stopped the agent after 2 answers"):
+        customer.smart_account.let_agent_run(ADDRESS, runaway[1], "DUSD", step=6)

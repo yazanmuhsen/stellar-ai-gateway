@@ -135,6 +135,10 @@ ONE_EACH = "'--answers-per-payment', '1'"
             "['--answers-per-payment', '5'] ['-m', 'customer.simulated', '--shared-payment']",
         ),
         (["--shared-payment", "--serve"], "['--answers-per-payment', '5'] None"),
+        (
+            ["--runaway-agent"],
+            f"[{LAYER_2}, {ONE_EACH}] ['-m', 'customer.smart_account', '--runaway-agent']",
+        ),
     ],
 )
 def test_each_layer_starts_its_own_gateway_and_customer(project, options, started):

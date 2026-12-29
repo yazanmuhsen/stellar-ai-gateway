@@ -10,7 +10,9 @@ import argparse
 import json
 import subprocess
 import sys
+from decimal import Decimal
 
+import openai
 import requests
 from stellar_sdk import Account, Keypair, SorobanServer, TransactionBuilder, scval
 from stellar_sdk.contract import AssembledTransaction, ContractClient
@@ -21,12 +23,15 @@ from customer.simulated import (
     GRANT_UNITS,
     KEY_FILE,
     SEVEN_DAYS_IN_LEDGERS,
+    ask,
+    openai_client,
     post,
     say_if_still_open,
     show_paid_answers,
     show_refusal,
     show_shared_payment,
     sign_in,
+    wait_until_paid,
 )
 from gateway.patient_client import PatientClient
 from gateway.payments.allowance import INCLUSION_FEE_STROOPS, TRANSACTION_LIFETIME_SECONDS
@@ -45,6 +50,11 @@ from tools.testnet import write_private_file
 ACCOUNT_FILE = ROOT / "data" / "demo_smart_account.json"
 CONTRACT_EXPLORER = "https://stellar.expert/explorer/testnet/contract/"
 ONE_DAY_IN_LEDGERS = 17_280
+# 0.03 a day. The first payment of a new account takes about 0.012, and the gateway refuses when
+# less than about 0.012 is left. What is between them pays for a few answers more.
+RUNAWAY_BUDGET_UNITS = 300_000
+RUNAWAY_MOST_ANSWERS = 30  # so that a fault in the limit cannot keep this demonstration going
+RUNAWAY_QUESTION = "The tool failed. What should I try next?"
 OWNER_RULE = 0  # the account's default rule, which only its owner can sign for
 
 
@@ -76,15 +86,15 @@ class SmartAccount:
         address = submit(AssembledTransaction(transaction, server, wallet).simulate())
         return cls(config, scval.from_address(address).address, owner)
 
-    def add_gateway_rule(self, name: str) -> tuple[int, str]:
-        """Let the gateway take 0.10 a day of one token, for seven days, to one address only."""
+    def add_gateway_rule(self, name: str, budget_units: int) -> tuple[int, str]:
+        """Let the gateway take a budget a day of one token, for seven days, to one address."""
         server = SorobanServer(self._config["rpc_url"], PatientClient())
         latest = server.get_latest_ledger().sequence
         gateway = Keypair.from_public_key(self._config["gateway_address"])
         daily_budget = scval.to_struct(
             {
                 "period_ledgers": scval.to_uint32(ONE_DAY_IN_LEDGERS),
-                "spending_limit": scval.to_int128(GRANT_UNITS),
+                "spending_limit": scval.to_int128(budget_units),
             }
         )
         receiver = scval.to_address(self._config["receiver_address"])
@@ -150,7 +160,8 @@ def load_wallet() -> Keypair:
     return Keypair.from_secret(json.loads(KEY_FILE.read_text())["secret"])
 
 
-def run_demo(gateway: str, keep_grant: bool, shared_payment: bool = False) -> None:
+def open_account(gateway: str, budget_units: int) -> tuple[dict, str, SmartAccount, int]:
+    """Steps 1 to 5. Returns the gateway's config, the token, the account and its rule's id."""
     config = requests.get(f"{gateway}/config", timeout=60).json()
     wallet = load_wallet()
     asset = config["assets"][0]["code"]
@@ -169,14 +180,21 @@ def run_demo(gateway: str, keep_grant: bool, shared_payment: bool = False) -> No
     print(f"3. Received 5 {asset} in the smart account\n   {EXPLORER}{funded['tx_hash']}")
 
     code = post(f"{gateway}/v1/permission/code", {}, token)
-    rule_id, link = account.add_gateway_rule(code["rule_name"])
+    rule_id, link = account.add_gateway_rule(code["rule_name"], budget_units)
     account.save(rule_id)
-    print(f"4. Added a rule: the gateway may take up to 0.10 {asset} a day for seven days,")
+    budget = Decimal(budget_units) / 10_000_000
+    print(f"4. Added a rule: the gateway may take up to {budget:.2f} {asset} a day for seven days,")
     print(f"   and only to its receiving address {config['receiver_address']}")
     print(f"   {link}")
 
     post(f"{gateway}/v1/permission/link", {"account": account.address, "rule_id": rule_id}, token)
     print("5. Linked the smart account to the wallet. The gateway checked every field of the rule")
+    return config, token, account, rule_id
+
+
+def run_demo(gateway: str, keep_grant: bool, shared_payment: bool = False) -> None:
+    config, token, account, rule_id = open_account(gateway, GRANT_UNITS)
+    asset = config["assets"][0]["code"]
 
     if shared_payment:  # steps 6 and 7 too: five answers, and one payment from the smart account
         show_shared_payment(gateway, token, config, first_step=6)
@@ -196,6 +214,58 @@ def run_demo(gateway: str, keep_grant: bool, shared_payment: bool = False) -> No
     link = account.remove_rule(rule_id)
     print(f"10. Removed the gateway's rule directly on Stellar\n   {link}")
     show_refusal(gateway, token, step=11)
+
+
+def run_runaway_demo(gateway: str) -> None:
+    """An agent with a fault asks without end, until the daily budget stops it.
+
+    The gateway refuses the agent before it calls a model. Then Stellar refuses the gateway: a
+    payment above the budget fails, although the gateway's own key signed it.
+    """
+    config, token, account, rule_id = open_account(gateway, RUNAWAY_BUDGET_UNITS)
+    let_agent_run(gateway, token, config["assets"][0]["code"], step=6)
+
+    print("8. Could the gateway itself go on and take more than the budget?", flush=True)
+    run_check("--cap")
+    link = account.remove_rule(rule_id)
+    print(f"9. Removed the gateway's rule directly on Stellar\n   {link}")
+
+
+def let_agent_run(gateway: str, token: str, asset: str, step: int) -> None:
+    """Two steps: the agent asks until it is refused, and it keeps trying, which costs nothing."""
+    print(f"{step}. Started an agent with a fault. It asks the same question again and again")
+    client = openai_client(gateway, token)
+    spent, answers, refusal = Decimal(0), 0, None
+    while refusal is None:
+        if answers == RUNAWAY_MOST_ANSWERS:
+            raise SystemExit(f"Nothing stopped the agent after {answers} answers.")
+        try:
+            reply = ask(client, RUNAWAY_QUESTION)
+        except openai.APIStatusError as error:
+            refusal = refusal_of(error)
+        else:
+            answers += 1
+            record = wait_until_paid(gateway, token, reply.id)
+            spent += Decimal(record["total"])
+            print(f"   Answer {answers}: paid {record['total']}, together {spent} {asset}")
+            print(f"   {record['explorer_url']}")
+    print(f"{step + 1}. The agent was stopped after {answers} answers: {refusal}")
+
+    for _ in range(3):
+        try:
+            ask(client, RUNAWAY_QUESTION)
+        except openai.APIStatusError as error:
+            refusal_of(error)
+        else:
+            raise SystemExit("The gateway answered again after it had refused.")
+    print("   It tried three more times. Each was refused before a model was called, and cost 0")
+
+
+def refusal_of(error: openai.APIStatusError) -> str:
+    """The gateway's sentence, if the limit is the reason. Any other error is raised again."""
+    if error.code != "insufficient_permission":
+        raise error
+    return error.body["message"]
 
 
 def run_check(option: str) -> None:
@@ -229,13 +299,17 @@ def main() -> None:
     parser.add_argument("--cancel", action="store_true")
     parser.add_argument("--keep-grant", action="store_true")
     parser.add_argument("--shared-payment", action="store_true")
+    parser.add_argument("--runaway-agent", action="store_true")
     options = parser.parse_args()
 
     if options.cancel:
         cancel()
     else:
         address = f"http://localhost:{load_settings().port}"
-        run_demo(address, options.keep_grant, options.shared_payment)
+        if options.runaway_agent:
+            run_runaway_demo(address)
+        else:
+            run_demo(address, options.keep_grant, options.shared_payment)
 
 
 if __name__ == "__main__":
