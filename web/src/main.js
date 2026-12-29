@@ -1,5 +1,6 @@
 // The page core: sign in, ask, prices and usage. It does not know how payment works. Granting
 // and cancelling sit in permission/, chosen by the payment method the gateway reports.
+import { Field } from './field.js';
 import { GatewayUnreachable, call } from './gateway.js';
 import { Meter, savedLimit, saveLimit, shortAmount, still } from './meter.js';
 import * as allowance from './permission/allowance.js';
@@ -42,6 +43,7 @@ let permission;
 let session = null; // { wallet, token, usage }, where usage is the gateway's last answer
 let looks = 0; // how often we looked for another budget. Only the last look counts
 let meter;
+let field;
 let models; // what the gateway says about each model, by name
 let question = null; // the last one of this page: { stage, id }. See STAGES
 let hasSeenPaid = false; // the newest receipt was printed, and no new question has begun
@@ -109,7 +111,7 @@ function nothingDone(sentence, error, wallet) {
 function onAction(id, event, action) {
   $(id).addEventListener(event, async (occurred) => {
     occurred.preventDefault();
-    placeNotice(id === 'ask' ? 'ask-notice' : 'notice-place');
+    placeNotice(id === 'ask' ? 'ask-notice' : session ? 'notice-place' : 'hero-notice');
     const button = occurred.submitter ?? occurred.currentTarget;
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
@@ -155,6 +157,7 @@ function startSession(newSession) {
   $('address').title = session.wallet.address;
   showSnippet();
   $('connect').hidden = true;
+  placeNotice('notice-place');
   $('signed-in').hidden = false;
   showSmartAccount();
   showSteps();
@@ -162,16 +165,13 @@ function startSession(newSession) {
 
 /** The code pays in the asset that the page shows. Without the header, the gateway takes dollars. */
 function showSnippet() {
-  const address = `base_url="${location.origin}/v1"`;
-  const client = isDollar()
-    ? [`client = OpenAI(${address}, api_key="sgw_...")  # your token`]
-    : [
-      'client = OpenAI(',
-      `    ${address},`,
-      '    api_key="sgw_...",  # your token',
-      `    default_headers={"X-Payment-Asset": "${asset.code}"},`,
-      ')',
-    ];
+  const client = [
+    'client = OpenAI(',
+    `    base_url="${location.origin}/v1",`,
+    '    api_key="sgw_...",  # your key',
+    ...(isDollar() ? [] : [`    default_headers={"X-Payment-Asset": "${asset.code}"},`]),
+    ')',
+  ];
   $('snippet').textContent = [
     'from openai import OpenAI',
     '',
@@ -405,6 +405,7 @@ function followPayment(records) {
       happened: 'The gateway added up the tokens and the network fee, and took exactly that from your limit. Stellar checked the limit before it moved the money.',
     });
     flyAmount(record);
+    field.pay();
   } else if (record.state === 'unpaid') {
     if (question.stage === 'unpaid') return;
     setStage('unpaid');
@@ -786,6 +787,7 @@ function showTextsFor(method) {
 
 async function start() {
   meter = new Meter($('cap'), $('tape'));
+  field = new Field($('field'), still);
   showSteps();
   sayWhySignedOut();
   try {

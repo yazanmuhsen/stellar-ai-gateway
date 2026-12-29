@@ -7,20 +7,42 @@
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
-  <body>
-    <header class="top">
-      <p class="name">PerAnswer</p>
-      <p class="network">Stellar testnet<span class="wide-only">, nothing here has real value</span></p>
-      <div id="signed-in" class="who" hidden>
-        <span class="wide-only">Signed in as</span>
-        <code id="address"></code>
-        <button id="copy-address" class="link">Copy<span class="unseen"> address</span></button>
-        <button id="sign-out" class="link">Sign out</button>
+  <body data-step="connect">
+    <div class="hero">
+      <canvas id="field" aria-hidden="true"></canvas>
+      <header class="top">
+        <p class="name">PerAnswer</p>
+        <p class="network">Stellar testnet<span class="wide-only">, nothing here has real value</span></p>
+        <div id="signed-in" class="who" hidden>
+          <code id="address"></code>
+          <button id="copy-address" class="link">Copy<span class="unseen"> address</span></button>
+          <button id="sign-out" class="link">Sign out</button>
+        </div>
+      </header>
+      <div class="opening">
+        <h1>
+          <span class="line-up"><span>Ask first. Pay after<b class="coin">.</b></span></span>
+          <span class="line-up small-line"><span>Stellar enforces your limit.</span></span>
+        </h1>
+        <section id="connect" class="step" hidden>
+          <h2 class="unseen">Connect</h2>
+          <p>Signing in is one signed message. It moves no money, and your key never leaves your wallet.</p>
+          <div class="buttons">
+            <button id="connect-throwaway" hidden>Use a throwaway test wallet<i class="go" aria-hidden="true"></i></button>
+            <button id="connect-varial" class="secondary">Connect wallet<i class="go" aria-hidden="true"></i></button>
+          </div>
+          <p id="throwaway-note" class="small" hidden>The test wallet is made in this browser and filled with free test dollars. It takes about 15 seconds. "Connect wallet" uses the Varial extension.</p>
+        </section>
+        <section id="gateway-gone" class="step" hidden>
+          <h2>Remove the gateway's access</h2>
+          <p>The gateway is not running. You do not need it for this: your passkey tells Stellar directly.</p>
+          <form id="remove-access" autocomplete="off">
+            <label class="wide">Smart account <select id="saved-accounts"></select></label>
+            <button>Remove access<i class="go" aria-hidden="true"></i></button>
+          </form>
+        </section>
+        <div id="hero-notice"><div id="notice" class="notice" role="status" hidden></div></div>
       </div>
-    </header>
-
-    <div class="intro">
-      <h1>Ask first. Pay after. Stellar enforces your limit.</h1>
       <nav aria-label="Steps">
         <ol id="rail" class="rail">
           <li data-step="connect"><a href="#connect">Connect</a></li>
@@ -32,31 +54,13 @@
       </nav>
     </div>
 
-    <main class="desk">
-      <div class="work">
-        <div id="notice-place"><div id="notice" class="notice" role="status" hidden></div></div>
-
-        <section id="connect" class="step" hidden>
-          <h2>Connect</h2>
-          <p>Signing in is one signed message. It moves no money, and your key never leaves your wallet.</p>
-          <div class="buttons">
-            <button id="connect-throwaway" hidden>Use a throwaway test wallet</button>
-            <button id="connect-varial" class="secondary">Connect wallet</button>
-          </div>
-          <p id="throwaway-note" class="small" hidden>The test wallet is made in this browser and filled with free test dollars. It takes about 15 seconds. "Connect wallet" uses the Varial extension.</p>
-        </section>
-
-        <section id="gateway-gone" class="step" hidden>
-          <h2>Remove the gateway's access</h2>
-          <p>The gateway is not running. You do not need it for this: your passkey tells Stellar directly.</p>
-          <form id="remove-access" autocomplete="off">
-            <label class="wide">Smart account <select id="saved-accounts"></select></label>
-            <button>Remove access</button>
-          </form>
-        </section>
-
-        <!-- data-method: shown only with that PAYMENT_METHOD. -->
-        <section id="account-step" class="step" data-method="smart_account" hidden>
+    <main>
+      <div class="panel light">
+        <div class="desk">
+          <div class="work">
+            <div id="notice-place"></div>
+            <!-- data-method: shown only with that PAYMENT_METHOD. -->
+            <section id="account-step" class="step" data-method="smart_account" hidden>
           <h2>Your smart account</h2>
           <p id="linked-elsewhere" hidden>
             The gateway uses another smart account of your wallet, which this browser does not have:
@@ -65,7 +69,7 @@
           </p>
           <div id="no-account">
             <p>A separate account for your AI money. A passkey (fingerprint, face or device PIN) controls it.</p>
-            <button id="create-account">Create smart account</button>
+            <button id="create-account">Create smart account<i class="go" aria-hidden="true"></i></button>
           </div>
           <div id="has-account" hidden>
             <p>The smart account of this browser: <code id="account-address"></code></p>
@@ -77,8 +81,7 @@
             </form>
           </div>
         </section>
-
-        <section id="limit" class="step">
+            <section id="limit" class="step">
           <h2 id="limit-name">Set your limit</h2>
           <p class="later">Choose the most we can take, and until when.</p>
           <p id="limit-set" class="set" hidden>
@@ -98,7 +101,7 @@
               <label>Ends after
                 <span class="amount"><input id="grant-days" type="number" min="1" max="30" value="7" required /><span>days</span></span>
               </label>
-              <button>Set limit</button>
+              <button>Set limit<i class="go" aria-hidden="true"></i></button>
             </form>
             <p id="asset-note" class="small" hidden></p>
             <dl class="can">
@@ -114,8 +117,7 @@
             </dl>
           </div>
         </section>
-
-        <section id="ask-step" class="step">
+            <section id="ask-step" class="step">
           <h2>Ask</h2>
           <p class="later">Get the answer first. Its cost comes off your limit afterwards.</p>
           <div class="body">
@@ -123,9 +125,9 @@
               <label class="wide"><span class="unseen">Your question</span>
                 <textarea id="question" rows="3" required>What can I pay for with this?</textarea></label>
               <div class="ask-row">
-                <label class="model">Model <select id="model"></select></label>
+                <label class="model"><span class="unseen">Model</span><select id="model"></select></label>
                 <p id="model-note" class="small"></p>
-                <button>Ask</button>
+                <button>Ask<i class="go" aria-hidden="true"></i></button>
               </div>
             </form>
             <ol id="stages" class="stages" aria-label="Progress of this question" hidden>
@@ -141,27 +143,8 @@
             <div id="ask-notice"></div>
           </div>
         </section>
-
-        <section id="cancel-step" class="step">
-          <h2>Cancel anytime</h2>
-          <p class="later">It works even if our gateway is off.</p>
-          <p>Cancelling goes from your browser straight to Stellar, so it works even if our gateway is off.</p>
-          <button id="cancel" type="button" class="secondary">
-            <span data-method="allowance">Cancel permission</span>
-            <span data-method="smart_account" hidden>Remove access</span>
-          </button>
-        </section>
-
-        <section id="code-step" class="step">
-          <h2>Use it in your code</h2>
-          <p class="later">Any program that uses OpenAI's library can pay this way.</p>
-          <p>Text questions work through OpenAI's library. Change two things: the address and the key.</p>
-          <pre tabindex="0" aria-label="Python sample"><code id="snippet"></code></pre>
-          <button id="copy-token" class="secondary">Copy your key</button>
-        </section>
-      </div>
-
-      <aside class="instrument" aria-label="Limit and receipts">
+          </div>
+          <aside class="instrument" aria-label="Limit and receipts">
         <section id="meter" class="meter" aria-labelledby="meter-name">
           <div class="meter-top">
             <h2 id="meter-name"><span data-method="allowance">Left on your limit</span><span data-method="smart_account" hidden>Left in 24 hours</span></h2>
@@ -180,6 +163,7 @@
           <p id="waiting" class="small" role="status" hidden></p>
           <p id="refresh-problem" class="problem small" role="status" hidden></p>
           <p class="meter-links">
+            <a href="#cancel-step">Cancel access</a>
             <button id="get-funds" class="link" hidden>Get 5 test dollars</button>
             <button id="add-trustline" class="link" hidden>Add a trustline for <span class="asset"></span></button>
           </p>
@@ -192,6 +176,27 @@
           <p id="no-records" class="small">Your receipts print here, one for each answer.</p>
         </section>
       </aside>
+        </div>
+      </div>
+      <div class="panel dark">
+        <section id="cancel-step" class="step">
+          <h2>Cancel anytime</h2>
+          <p class="later">It works even if our gateway is off.</p>
+          <p>Cancelling goes from your browser straight to Stellar, so it works even if our gateway is off.</p>
+          <button id="cancel" type="button" class="secondary">
+            <span data-method="allowance">Cancel permission</span>
+            <span data-method="smart_account" hidden>Remove access</span>
+            <i class="go" aria-hidden="true"></i>
+          </button>
+        </section>
+        <section id="code-step" class="step">
+          <h2>Use it in your code</h2>
+          <p class="later">Any program that uses OpenAI's library can pay this way.</p>
+          <p>Text questions work through OpenAI's library. Change two things: the address and the key.</p>
+          <pre tabindex="0" aria-label="Python sample"><code id="snippet"></code></pre>
+          <button id="copy-token" class="secondary">Copy your key<i class="go" aria-hidden="true"></i></button>
+        </section>
+      </div>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>
