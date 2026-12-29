@@ -4,9 +4,9 @@ The final text, written on 29 December 2026 at 01:16 UTC for `main` with all thr
 
 ## Project name
 
-Pay-as-you-go AI gateway on Stellar
+PerAnswer
 
-This is the title of [README.md](../../README.md) and of the three requirements documents. None of our documents uses another name. We have not seen what DoraHacks shows, so [step 13](#what-the-founders-do-by-hand) compares the two.
+The founders chose this name on 29 December 2026. The page and the title of [README.md](../../README.md) use it too. The requirements documents keep the working title, "Pay-as-you-go AI gateway on Stellar".
 
 ## One-line summary
 
@@ -14,7 +14,9 @@ One address for several AI models, with each answer paid from the user's own Ste
 
 ## Description
 
-An AI bill is paid per answer on Stellar, from the user's own smart account, for the tokens it used. The user sets a daily budget once, under a passkey. After that no answer needs another signature, and Stellar itself refuses a payment above the budget or to another address. Billing comes after the answer, when its price is known. There is no deposit, only a small fee credit.
+AI agents can run up a bill before anyone notices, and the limit usually sits in a provider's dashboard or in the app's own code. PerAnswer puts it on Stellar.
+
+Each AI answer is paid on Stellar, from the user's own smart account, for the tokens it used. The user sets a daily budget once, under a passkey. After that no answer needs another signature, and Stellar itself refuses a payment above the budget or to another address. Billing comes after the answer, when its price is known. There is no deposit, only a small fee credit.
 
 The gateway is one address for models of several AI companies, with no account or card at each. Layer 1: the wallet approves a total on the token contract, and the gateway pulls each cost. Layer 2: the smart account, where the gateway's key may only transfer one token to one address, within the budget, until a date. Layer 3: an allowance also pays in EURC or XLM, at a price from feeds on Stellar. With one setting, one payment covers several answers: for five, testnet charged a fifth of the network fee, or three quarters on a new smart account. The default is one payment per answer.
 
@@ -52,10 +54,10 @@ OpenZeppelin wrote the first four programs. The Smart Account Kit team deployed 
 | Layer 3: payment for one answer in XLM | [4cd10128…](https://stellar.expert/explorer/testnet/tx/4cd101280c14f5d3af3c554d82e58d5c450a4740d4118b59a1e4e69e072c57d9) | Succeeded, 28 December, 22:44:01 |
 | Layer 3: payment for one answer, 0.0002717 EURC, through the API | [8971bcb1…](https://stellar.expert/explorer/testnet/tx/8971bcb123810a5b691e53770bdcc30edf4fcec5eb6575f2f7ed65e5433737ad) | Succeeded, 28 December, 22:44:06 |
 | Layer 3: payment for one answer, 0.0001185 EURC, from the page | [f47bb9d3…](https://stellar.expert/explorer/testnet/tx/f47bb9d3b2f67ce8287efd5460445618681dfefaf209aa93baef5d9d1a06a0b7) | Succeeded, 28 December, 23:20:21 |
-| The README's picture: 0.0025857 XLM | [ed28ef97…](https://stellar.expert/explorer/testnet/tx/ed28ef978c890848d51d7efe5decc6017a8f6be289df1b77571382e57eb2b609) | Succeeded, 29 December, 01:08:41 |
-| The README's picture: 0.0003075 test dollars | [7e108074…](https://stellar.expert/explorer/testnet/tx/7e1080745d2c91120c0ef16c9d949e8926701ed781d5b89c27ea9fe9e039bf59) | Succeeded, 29 December, 01:08:56 |
+| The README's picture: 0.0025888 XLM | [2b948eb9…](https://stellar.expert/explorer/testnet/tx/2b948eb9ae99a275275a8f751d5f448e134e815c5e0a8781f4c37da851559d89) | Succeeded, 29 December, 14:53:36 |
+| The README's picture: 0.0003075 test dollars | [d3147620…](https://stellar.expert/explorer/testnet/tx/d314762050460d7d2cca7668dccd53163ec6945171700ae8c8030ab8561f9737) | Succeeded, 29 December, 14:53:46 |
 
-**How these were checked.** On 29 December between 01:09 and 01:16 UTC, each of the eleven transactions was read again from Stellar's RPC server with `getTransaction`, and each of the eight contracts with `getLedgerEntries`. The last column is what the server answered, and all eight contracts exist. The server keeps transactions for about seven days. The links themselves were not opened: the computer that wrote this file cannot reach stellar.expert.
+**How these were checked.** On 29 December between 01:09 and 01:16 UTC, each of the eleven transactions was read again from Stellar's RPC server with `getTransaction`, and each of the eight contracts with `getLedgerEntries`. The last column is what the server answered, and all eight contracts exist. On 29 December at about 16:30 UTC every transaction linked here and in the README was read once more, with the two of the README's new picture. The server keeps transactions for about seven days. The links themselves were not opened: the computer that wrote this file cannot reach stellar.expert.
 
 ## What the founders do by hand
 
@@ -74,6 +76,6 @@ Do them in this order. Only you can do them: each needs your computer, a browser
 11. **Decide on a video.** Our digest of the hackathon's pages says that a demo video is optional. Read the rules on DoraHacks once more. If you make one, show `py demo.py` and the page, and keep `.env`, the folder `data/` and any token that starts with `sgw_` off the screen.
 12. **Tell the lead what steps 2 to 9 found,** so that the README's sentences on what is untested can be corrected before you submit. If a step was not done, its sentence stays as it is.
 13. **Fill in the DoraHacks form.** Paste the name, the summary, the description and the repository address from this file. Compare the project name that DoraHacks shows with the README's title. If they differ, tell the lead which one stays before you submit.
-14. **Submit before 29 December, 20:00 UTC,** which is 23:00 in Amman. The countdown on DoraHacks is the official clock, and late submissions are not taken. Our own test plan (SUB-8) sets 20:00 Amman time, three hours earlier, as the target.
+14. **Submit before 1 January 2027, 17:00 UTC,** which is 20:00 in Amman. The first deadline was 29 December, 20:00 UTC, and DoraHacks shows the extension. The countdown on DoraHacks is the official clock, and late submissions are not taken.
 15. **Open the submission and click every link in it.** Then tell the lead, who records it as SUB-8.
 16. **Push nothing after the deadline.** The repository is judged as it stands then.

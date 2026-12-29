@@ -1,4 +1,4 @@
-# Pay-as-you-go AI gateway on Stellar
+# PerAnswer: pay-as-you-go AI gateway on Stellar
 
 One address for several AI models, each answer paid from your own Stellar account. **Stellar testnet only:** nothing in it has real value.
 
